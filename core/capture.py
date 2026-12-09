@@ -8,9 +8,10 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
-from core import shell
+from core import risk
 
 REQUEST, COMMAND = "request", "command"
 
@@ -53,7 +54,7 @@ class Turn:
     corrected: bool = False
     attachments: bool = False
     files: list = field(default_factory=list)   # globs of the files it wrote
-    trace: list = field(default_factory=list)   # [{"t": template, "e": 1 when the call failed}, …]
+    trace: list = field(default_factory=list)   # [{"t": template, "r": risk, "e": 1 when it failed}, …]
     offset: int = 0        # where the turn's record starts in the transcript
 
 
@@ -101,18 +102,10 @@ def file_glob(path, root):
     return name if len(parts) == 1 else f"{parts[0]}/{name}" if len(parts) == 2 else f"{parts[0]}/**/{name}"
 
 
-def trace_of(tool, tool_input):
-    """The templates one tool call adds to a turn's trace."""
-    if tool in ("Bash", "PowerShell"):
-        command = tool_input.get("command")
-        simple = shell.parse(command) if isinstance(command, str) and tool == "Bash" else None
-        if simple is None:
-            return ["?"]
-        names = [shell.template(s.argv) for s in simple]
-        return [n for n in names if n not in _NOISE]
-    if tool == "Skill":
-        return [f"Skill:{str(tool_input.get('skill', '')).lstrip('/')}"]
-    return [tool]
+def trace_of(tool, tool_input, cwd="", root=""):
+    """What one tool call adds to a turn's trace: the template and the risk of each action."""
+    items = [{"t": t, "r": r} for t, r in risk.classify(tool, tool_input, cwd, root)]
+    return [i for i in items if i["t"] not in _NOISE or i["r"] != risk.R0]
 
 
 def _text(content):
@@ -226,16 +219,18 @@ class Reader:
             seen.add(block.get("id"))
             tool, tool_input = str(block.get("name") or ""), block.get("input")
             tool_input = tool_input if isinstance(tool_input, dict) else {}
-            items = [{"t": t} for t in trace_of(tool, tool_input)]
+            root = _tree_root(turn.cwd, turn.repo)
+            items = trace_of(tool, tool_input, turn.cwd, root)
             calls[block.get("id")] = items
             turn.trace.extend(items)
             path = tool_input.get("file_path") or tool_input.get("notebook_path")
             if tool in ("Edit", "Write", "NotebookEdit") and isinstance(path, str):
-                glob = file_glob(path, turn.cwd if turn.repo == "" else _tree_root(turn.cwd, turn.repo))
+                glob = file_glob(path, root)
                 if glob not in turn.files:
                     turn.files.append(glob)
 
 
+@lru_cache(maxsize=1024)
 def _tree_root(cwd, repo):
     """The root of the tree the session stands in: the work tree's own, not the main clone's."""
     for folder in [Path(cwd), *Path(cwd).parents]:
