@@ -1,0 +1,12 @@
+{
+  "name": "claude-selfautomate",
+  "owner": { "name": "Waclaw Kusnierczyk" },
+  "description": "The selfautomate plugin.",
+  "plugins": [
+    {
+      "name": "selfautomate",
+      "source": "./",
+      "description": "Turns requests you keep repeating into commands, predicts when you need one, and runs only the ones you armed."
+    }
+  ]
+}

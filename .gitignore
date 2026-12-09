@@ -1,0 +1,7 @@
+.dev/
+.claude/
+.claude-plugin/types/
+__pycache__/
+*.pyc
+dist/
+.DS_Store
