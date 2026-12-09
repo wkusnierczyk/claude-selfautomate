@@ -84,7 +84,7 @@ class NormaliseTest(unittest.TestCase):
         self.assertNotIn("ghp_", normalise(text).masked)
 
     def test_filler(self):
-        for text in ["yes", "ok, go on", "Thanks!", "yes please continue", "2", "#12", "go"]:
+        for text in ["yes", "ok, go on", "Thanks!", "yes please continue", "try again", "2", "#12", "go"]:
             self.assertTrue(is_filler(normalise(text).text), text)
         for text in ["run tests", "merge #12", "commit"]:
             self.assertFalse(is_filler(normalise(text).text), text)
