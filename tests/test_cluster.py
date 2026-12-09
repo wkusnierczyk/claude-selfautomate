@@ -111,7 +111,7 @@ class FeatureTest(unittest.TestCase):
     def test_stem(self):
         for group in (["update", "updates", "updated", "updating"], ["test", "tests"], ["fix", "fixes", "fixed"], ["move", "moves", "moving"], ["entry", "entries"]):
             stems = {stem(w) for w in group}
-            self.assertLessEqual(len(stems), 2 if "entry" in group else 1, (group, stems))
+            self.assertEqual(len(stems), 1, (group, stems))
 
     def test_signature_drops_the_trivial_and_repeats(self):
         self.assertEqual(signature([{"t": t} for t in ["Read", "Edit", "grep", "Edit", "git commit"]]), ["Edit", "git commit"])

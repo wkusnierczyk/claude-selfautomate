@@ -32,13 +32,11 @@ realpath date diff cmp column nl seq env id whoami uname ps kill pkill mkdir tou
 
 def stem(word):
     if len(word) > 4:
-        for suffix, keep in (("ings", 3), ("ing", 3), ("ies", 2), ("es", 3), ("ed", 3), ("s", 3)):
-            if word.endswith(suffix) and len(word) - len(suffix) >= keep:
+        for suffix in ("ings", "ing", "ies", "es", "ed", "s"):
+            if word.endswith(suffix) and not word.endswith("ss") and len(word) - len(suffix) >= 3:
                 word = word[:-len(suffix)]
                 break
-        if word.endswith("e") and len(word) > 3:
-            word = word[:-1]
-    return word
+    return word[:-1] if len(word) > 3 and word[-1] in "ey" else word
 
 
 def stems(normal_text):
