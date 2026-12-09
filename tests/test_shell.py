@@ -19,6 +19,7 @@ class ParseTest(unittest.TestCase):
             "gh -R o/r issue list": ["gh issue list"],
             "git add -A && git commit -m 'x' ; ls | head -3": ["git add", "git commit", "ls", "head"],
             "timeout 20 make -C sub test": ["make test"],
+            "gh api repos/o/r/issues/1": ["gh api"],
             "sudo -u root rm -rf x": ["rm"],
             "npx -p a eslint .": ["eslint"],
             "./deploy.sh prod": ["deploy.sh"],

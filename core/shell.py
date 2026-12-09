@@ -279,8 +279,8 @@ def template(argv):
         if rest[0].startswith("-"):
             rest = rest[2:] if rest[0] in takes else rest[1:]
             continue
-        if not re.match(r"^[\w.:@/-]+$", rest[0]):
-            break
+        if not re.match(r"^[\w.:-]+$", rest[0]):
+            break  # a path or an expansion: an argument, not a verb
         words.append(rest[0])
         rest = rest[1:]
         if tuple(words) in _THEN_NAME:

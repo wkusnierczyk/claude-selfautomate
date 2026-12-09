@@ -56,6 +56,7 @@ def mask(text):
 
 # In order: an earlier one wins where two start at the same place.
 _PLACEHOLDERS = [
+    ("paste", r"```.*?(?:```|\Z)"),
     ("secret", r"<secret>"),
     ("url", r"\b(?:https?|ssh|git|ftp)://[^\s<>\"')\]]+|\bgit@[\w.-]+:[\w./-]+"),
     ("email", r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
@@ -69,7 +70,7 @@ _PLACEHOLDERS = [
              r"|rb|php|xml|svg|png|jpe?g|pdf|docx|xlsx|lock|cfg|ini|conf|log|mc|jungle)\b"),
     ("int", r"(?<![\w.])\d+(?:[.,]\d+)?(?![\w])"),
 ]
-_VARYING = re.compile("|".join(f"(?P<{name}>{pattern})" for name, pattern in _PLACEHOLDERS))
+_VARYING = re.compile("|".join(f"(?P<{name}>{pattern})" for name, pattern in _PLACEHOLDERS), re.S)
 PLACEHOLDER = re.compile(r"<(?:" + "|".join(name for name, _ in _PLACEHOLDERS) + r")>")
 
 # Words with a slash that are not paths.
@@ -92,7 +93,8 @@ def normalise(prompt, limit=2000):
         kind, value = m.lastgroup, m.group(0)
         if kind == "path" and _NOT_A_PATH.match(value):
             return value
-        slots.append((kind, value))
+        if kind != "paste":  # a fenced block is something to look at, not an argument
+            slots.append((kind, value))
         return f"<{kind}>"
 
     text = _VARYING.sub(replace, masked)
