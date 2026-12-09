@@ -113,6 +113,17 @@ class StoreTest(unittest.TestCase):
             [t.join() for t in threads]
         self.assertEqual(failures, [])
 
+    def test_an_older_store_is_brought_up(self):
+        store = self.open()
+        put(store, 1)
+        fresh = {r["name"]: r["sql"] for r in store.all("SELECT name, sql FROM sqlite_master WHERE type='table'")}
+        store.run("DROP TABLE drafts")
+        store.run("PRAGMA user_version=1")
+        store.close()
+        with Store(self.path) as again:
+            self.assertEqual(again.one("SELECT COUNT(*) FROM turns")[0], 1)
+            self.assertEqual({r["name"] for r in again.all("SELECT name FROM sqlite_master WHERE type='table'")}, set(fresh))
+
     def test_a_newer_store_is_refused(self):
         self.open()
         db = sqlite3.connect(self.path)

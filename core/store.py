@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
 KEEP_TURNS_DAYS = 90
 DAY = 86400
 
@@ -34,6 +34,8 @@ CREATE TABLE predictions(
   id INTEGER PRIMARY KEY, ts REAL NOT NULL, session TEXT NOT NULL, repo TEXT NOT NULL, turn_id TEXT NOT NULL,
   cmd_id INTEGER, p REAL NOT NULL, layer INTEGER NOT NULL, shown_as TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '');
 CREATE INDEX predictions_cmd ON predictions(cmd_id, repo, ts);
+CREATE TABLE drafts(
+  cluster_id INTEGER PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, record_json TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE terms(term TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE transcripts(path TEXT PRIMARY KEY, offset INTEGER NOT NULL, prev_cmd TEXT NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -41,7 +43,9 @@ CREATE VIRTUAL TABLE turns_fts USING fts5(stems, tokenize="unicode61 tokenchars 
 """
 
 # What takes a store from version N to N+1. Never edit one that a release has shipped.
-_MIGRATIONS = {}
+_MIGRATIONS = {
+    1: ["CREATE TABLE drafts(cluster_id INTEGER PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, record_json TEXT NOT NULL, created REAL NOT NULL)"],
+}
 
 
 def data_dir():
