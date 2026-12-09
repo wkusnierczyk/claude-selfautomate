@@ -68,12 +68,25 @@ class Store:
         self.db.row_factory = sqlite3.Row
         try:
             if self.path != ":memory:":
-                self.db.execute("PRAGMA journal_mode=WAL")
+                self._use_wal()
             self.db.execute("PRAGMA synchronous=NORMAL")
             self._migrate()
         except BaseException:
             self.db.close()
             raise
+
+    def _use_wal(self, patience=10.0):
+        """Switches to write-ahead logging. SQLite does not wait for a lock here, whatever the timeout, so this does."""
+        until = time.monotonic() + patience
+        while True:
+            try:
+                if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                    self.db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.01)
 
     def close(self):
         self.db.close()

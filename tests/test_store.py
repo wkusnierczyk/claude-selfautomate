@@ -96,6 +96,23 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(self.open().one("SELECT COUNT(*) FROM turns")[0], 80)
 
+    def test_a_new_store_opened_by_many_at_once(self):
+        failures = []
+        for n in range(30):
+            path, gate = os.path.join(self.dir.name, f"race{n}", "s"), threading.Barrier(6)
+
+            def work():
+                gate.wait()
+                try:
+                    Store(path).close()
+                except Exception as e:  # noqa: BLE001, reported below
+                    failures.append(e)
+
+            threads = [threading.Thread(target=work) for _ in range(6)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        self.assertEqual(failures, [])
+
     def test_a_newer_store_is_refused(self):
         self.open()
         db = sqlite3.connect(self.path)
