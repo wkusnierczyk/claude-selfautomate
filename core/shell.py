@@ -7,7 +7,9 @@ import re
 from collections import namedtuple
 
 # argv: the words, quotes removed. writes: the targets of its output redirections. nested: it ran inside $(…) or `…`.
-# dynamic: a word or target held an expansion, so its final text is unknown.
+# dynamic: a word or target held an expansion, so its final text is unknown: QUOTED when each is still one word,
+# SPLIT when it may become any number of words.
+QUOTED, SPLIT = 1, 2
 Simple = namedtuple("Simple", "argv writes nested dynamic")
 
 _KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "coproc"}
@@ -66,7 +68,7 @@ def _drop_heredocs(text):
 
 def _scan(text, nested, found):
     argv, writes, word = [], [], None
-    dynamic = False
+    dynamic = 0
     target = None  # "write", "read" or "dup" while the next word is a redirection's target
 
     def end_word():
@@ -84,7 +86,7 @@ def _scan(text, nested, found):
         end_word()
         if argv or writes:
             found.append(Simple(argv, writes, nested, dynamic))
-        argv, writes, dynamic = [], [], False
+        argv, writes, dynamic = [], [], 0
 
     i, n = 0, len(text)
     while i < n:
@@ -111,16 +113,16 @@ def _scan(text, nested, found):
                 elif text.startswith("$(", i) and not text.startswith("$((", i):
                     end = _closing_paren(text, i + 2)
                     _scan(text[i + 2:end], True, found)
-                    word, dynamic, i = word + "$()", True, end + 1
+                    word, dynamic, i = word + "$()", max(dynamic, QUOTED), end + 1
                 elif text[i] == "`":
                     end = text.find("`", i + 1)
                     if end < 0:
                         raise _Unparsed("unclosed backquote")
                     _scan(text[i + 1:end], True, found)
-                    word, dynamic, i = word + "$()", True, end + 1
+                    word, dynamic, i = word + "$()", max(dynamic, QUOTED), end + 1
                 else:
                     if text[i] == "$":
-                        dynamic = True
+                        dynamic = max(dynamic, QUOTED)
                     word += text[i]
                     i += 1
             if i >= n:
@@ -131,22 +133,22 @@ def _scan(text, nested, found):
             end = text.find("))", i)
             if end < 0:
                 raise _Unparsed("unclosed arithmetic")
-            word, dynamic, i = (word or "") + "0", True, end + 2
+            word, dynamic, i = (word or "") + "0", SPLIT, end + 2
             continue
         if text.startswith(("$(", "<(", ">("), i):
             end = _closing_paren(text, i + 2)
             _scan(text[i + 2:end], True, found)
-            word, dynamic, i = (word or "") + "$()", True, end + 1
+            word, dynamic, i = (word or "") + "$()", SPLIT, end + 1
             continue
         if c == "`":
             end = text.find("`", i + 1)
             if end < 0:
                 raise _Unparsed("unclosed backquote")
             _scan(text[i + 1:end], True, found)
-            word, dynamic, i = (word or "") + "$()", True, end + 1
+            word, dynamic, i = (word or "") + "$()", SPLIT, end + 1
             continue
         if c == "$":
-            dynamic = True
+            dynamic = SPLIT
         if c == "#" and word is None:
             end = text.find("\n", i)
             i = n if end < 0 else end

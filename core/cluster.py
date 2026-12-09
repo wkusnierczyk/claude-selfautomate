@@ -26,7 +26,7 @@ TRIVIAL = frozenset("""
 Read Grep Glob LS NotebookRead TodoWrite TodoRead TaskCreate TaskUpdate TaskList TaskGet TaskOutput TaskStop ToolSearch
 AskUserQuestion EnterPlanMode ExitPlanMode ListMcpResourcesTool ReadMcpResourceTool BashOutput KillShell SendMessage Monitor
 cat head tail less more ls grep egrep rg sed awk cut sort uniq wc tr find xargs tee jq file stat which type basename dirname
-realpath date diff cmp column nl seq env id whoami uname ps kill pkill mkdir touch break continue ?
+realpath date diff cmp column nl seq env id whoami uname ps kill pkill mkdir touch echo printf cd eval source ?
 """.split()) | {"git status", "git rev-parse", "git branch", "git remote", "git config", "git fetch", "git stash"}
 
 
