@@ -67,6 +67,7 @@ class NormaliseTest(unittest.TestCase):
             "read README.md": "read <path>",
             "add and/or drop CI/CD": "add and/or drop ci/cd",
             "a  b\n\tc": "a b c",
+            "this failed:\n```\nmake: *** [x] Error 2\n```\nwhy?": "this failed: <paste> why?",
         }.items():
             with self.subTest(text):
                 self.assertEqual(normalise(text).text, expected)
