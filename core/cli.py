@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core import replay  # noqa: E402, after the path above
+
 
 def version():
     manifest = ROOT / ".claude-plugin" / "plugin.json"
@@ -18,7 +20,9 @@ def version():
 def build_parser():
     parser = argparse.ArgumentParser(prog="selfautomate", description=__doc__)
     parser.add_argument("--version", action="version", version=version())
-    parser.add_subparsers(dest="verb", metavar="<verb>")
+    sub = parser.add_subparsers(dest="verb", metavar="<verb>")
+    for module in (replay,):
+        module.add_arguments(sub)
     return parser
 
 
