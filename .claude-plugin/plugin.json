@@ -1,0 +1,8 @@
+{
+  "name": "selfautomate",
+  "version": "0.1.0",
+  "description": "Turns requests you keep repeating into commands, predicts when you need one, and runs only the ones you armed.",
+  "author": { "name": "Waclaw Kusnierczyk" },
+  "repository": "https://github.com/wkusnierczyk/claude-selfautomate",
+  "keywords": ["skills", "automation", "prediction", "workflow"]
+}
