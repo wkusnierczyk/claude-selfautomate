@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = 6
+VERSION = 7
 KEEP_TURNS_DAYS = 90
 DAY = 86400
 
@@ -57,6 +57,8 @@ _MIGRATIONS = {
            '$.risk_by', 'a verdict of an older version', '$.edited', CAST(strftime('%s','now') AS REAL))"""],
     5: ["ALTER TABLE clusters ADD COLUMN by_wording INTEGER NOT NULL DEFAULT 0"],
 }
+# 0.7.1 reads quoted shell words and skill names more strictly, so again no earlier verdict stands.
+_MIGRATIONS[6] = _MIGRATIONS[4]
 
 
 def data_dir():
