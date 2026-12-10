@@ -234,7 +234,7 @@ function accepted(c: Command & { ignored_by_git?: boolean }): string {
 export async function run($: EngineInterface, c: Command): Promise<void> {
   if (c.params.length > 0) {
     const box = await $.prompt.read()
-    const filled = box.text === '' && (await $.prompt.fill({ text: `${c.invocation} ` })).isFilled
+    const filled = box.text === '' && (await $.prompt.fill({ text: `${c.invocation} `, mode: 'append' })).isFilled
 
     if (!filled) {
       $.ui.toast(`Type ${c.invocation} with: ${c.params.join(', ')}`)
@@ -299,7 +299,7 @@ function removed(c: Command): string {
 /** Starts a request to Claude to change the command's file: the person says what, and reads the result as any edit. */
 async function edit($: EngineInterface, c: Command): Promise<void> {
   const box = await $.prompt.read()
-  const filled = box.text === '' && (await $.prompt.fill({ text: `In the command file ${c.path}, ` })).isFilled
+  const filled = box.text === '' && (await $.prompt.fill({ text: `In the command file ${c.path}, `, mode: 'append' })).isFilled
 
   if (!filled) {
     $.ui.toast(`Its file is ${c.path}`)

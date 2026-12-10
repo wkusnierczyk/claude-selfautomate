@@ -223,7 +223,7 @@ class Reader:
             seen.add(block.get("id"))
             tool, tool_input = str(block.get("name") or ""), block.get("input")
             tool_input = tool_input if isinstance(tool_input, dict) else {}
-            root = _tree_root(turn.cwd, turn.repo)
+            root = tree_root(turn.cwd, turn.repo)
             items = trace_of(tool, tool_input, cwd, root)
             calls[block.get("id")] = items
             turn.trace.extend(items)
@@ -235,7 +235,7 @@ class Reader:
 
 
 @lru_cache(maxsize=1024)
-def _tree_root(cwd, repo):
+def tree_root(cwd, repo):
     """The root of the tree the session stands in: the work tree's own, not the main clone's."""
     for folder in [Path(cwd), *Path(cwd).parents]:
         if (folder / ".git").exists():

@@ -378,8 +378,7 @@ test('a draft is announced once, also across sessions', async ($, on) => {
 })
 
 for (const [name, guess, command, box, filled] of [
-  ['puts a command in an empty box', { action: 'prefill' }, {}, '', ['/selfautomate-library:list-pulls']],
-  ['leaves room for its parameters', { action: 'prefill' }, { params: ['version'] }, '', ['/selfautomate-library:list-pulls ']],
+  ['puts a command in an empty box', { action: 'prefill' }, {}, '', ['/selfautomate-library:list-pulls ']],
   ['never touches a box with text in it', { action: 'prefill' }, {}, 'a thought', []],
   ['does not fill for a suggestion', { action: 'suggest' }, {}, '', []],
   ['does not fill for an action it does not know', { action: 'launch' }, {}, '', []],

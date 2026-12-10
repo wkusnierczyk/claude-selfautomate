@@ -7,7 +7,7 @@ import os
 import time
 
 from core import config as settings
-from core import library, policy, predict
+from core import capture, library, policy, predict
 from core.library import Refused
 from core.store import Store
 
@@ -57,8 +57,11 @@ def state(store, repo, mode, by, ran=False, idle=True):
                         permissions_bypassed=mode not in GUARDED_MODES, auto_ran_this_turn=bool(ran), turn_was_auto=by != PERSON)
 
 
-def confirm(store, prediction, repo, mode, by, config):
-    """The command to run for a prediction, decided anew from what holds now; refuses otherwise. Says yes once."""
+def confirm(store, prediction, repo, mode, by, config, tree=""):
+    """The command to run for a prediction, decided anew from what holds now; refuses otherwise. Says yes once.
+
+    `tree`: the root of the work tree the session is in, which for a project command holds the file it would load.
+    """
     library.sync(store, config)  # a file changed since the prediction disarms its command here
     with store.write():
         row = store.one("SELECT * FROM predictions WHERE id=?", prediction)
@@ -70,6 +73,8 @@ def confirm(store, prediction, repo, mode, by, config):
         command = library.standing(store, library.get(store, row["cmd_id"]), repo, config)
         if command["status"] != library.ACTIVE or command["scope"] == library.PROJECT and command["repo"] != repo:
             raise Refused(f"{command['name']} is not in the library here.")
+        if not library.is_same_in(command, tree):
+            raise Refused(f"{command['name']} is another file in this work tree than the one you accepted.")
         action = policy.decide({"p": row["p"], "layer": row["layer"]}, command, state(store, repo, mode, by), policy.Rules.of(config))
         if action not in (policy.COUNTDOWN, policy.IMMEDIATE):
             raise Refused(f"{command['name']} may not run by itself now.")
@@ -108,7 +113,9 @@ def add_arguments(sub):
     p.add_argument("--repo", default="")
     p.add_argument("--mode", default="", help="the session's permission mode")
     p.add_argument("--by", default="", help="who started the turn that led here: person or auto")
-    p.set_defaults(run=library.answering(lambda store, a: confirm(store, a.prediction, a.repo, a.mode, a.by, settings.load())))
+    p.add_argument("--cwd", default="", help="where the session is")
+    p.set_defaults(run=library.answering(lambda store, a: confirm(
+        store, a.prediction, a.repo, a.mode, a.by, settings.load(), capture.tree_root(a.cwd, "") if a.cwd else "")))
     p = sub.add_parser("reject", help="the person turned down a run by itself: its command goes back to prefill")
     p.add_argument("prediction", type=int)
     p.add_argument("why", choices=tuple(WHY))

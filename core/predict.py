@@ -22,17 +22,30 @@ Event = namedtuple("Event", "id session repo ts symbol turn")
 
 
 def command_of(turn, commands):
-    """The id of the library command a turn ran or asked for in other words, or NONE."""
+    """The id of the library command a turn ran or asked for in other words, or NONE.
+
+    That Claude took a command by itself does not count: what it reads could make it, and so make up a habit.
+    """
     for c in commands:
         if c["scope"] == library.PROJECT and c["repo"] != turn["repo"]:
             continue
-        if turn["cmd"] and turn["cmd"] in (c["name"], f"{library.PLUGIN}:{c['name']}"):
+        if turn["cmd"] and turn["cmd"] == called(c):
             return c["id"]
         if not turn["cmd"] and turn["cluster_id"] is not None and turn["cluster_id"] == c["cluster_id"]:
             return c["id"]
-        if not turn["cmd"] and c["scope"] == library.USER and f'"Skill:{library.PLUGIN}:{c["name"]}"' in turn["trace_sig"]:
-            return c["id"]  # asked for in other words, and Claude took the command
     return NONE
+
+
+def called(command):
+    """The name a command is recorded under when it runs. A bare name from elsewhere is not the library's."""
+    return command["name"] if command["scope"] == library.PROJECT else f"{library.PLUGIN}:{command['name']}"
+
+
+def is_run_of(turn, command):
+    """Whether the command itself ran in this turn: by name, or because Claude took it. A request in other words is not."""
+    if command["scope"] == library.PROJECT and command["repo"] != turn["repo"]:
+        return False
+    return turn["cmd"] == called(command) or f'"Skill:{called(command)}"' in turn["trace_sig"]
 
 
 def events(store, commands, limit=HISTORY):

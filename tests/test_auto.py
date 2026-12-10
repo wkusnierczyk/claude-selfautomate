@@ -103,6 +103,20 @@ class ConfirmTest(Armed):
         self.refused("may not run", prediction=self.predict(layer=2))
         self.refused("may not run", prediction=self.predict(p=0.3))
 
+    def test_a_project_command_must_be_the_same_file_in_this_work_tree(self):
+        with tempfile.TemporaryDirectory() as d:
+            text = Path(library.get(self.store, self.deploy)["path"]).read_text()
+            for tree, content in (("main", text), ("same", text), ("other", text + "\nAnd push.\n"), ("none", None)):
+                if content is not None:
+                    skill = Path(d, tree, ".claude/skills/deploy-site/SKILL.md")
+                    skill.parent.mkdir(parents=True)
+                    skill.write_text(content)
+            self.store.run("UPDATE commands SET scope='project', repo='/r', path=? WHERE id=?", d + "/main/.claude/skills/deploy-site/SKILL.md", self.deploy)
+            for tree in ("other", "none", ""):
+                with self.assertRaisesRegex(Refused, "another file in this work tree"):
+                    auto.confirm(self.store, self.id, "/r", "default", "person", self.config, os.path.join(d, tree) if tree else "")
+            self.assertEqual(auto.confirm(self.store, self.id, "/r", "default", "person", self.config, d + "/same")["invocation"], "/deploy-site")
+
     def test_a_command_with_parameters_is_left_to_the_person(self):
         library.set_record(self.store, self.deploy, template={"text": "deploy {text}", "parts": [], "params": [{"name": "text"}]})
         self.refused("needs its parameters")
@@ -159,7 +173,7 @@ class DemotionTest(Armed):
         self.id = self.predict(session="live")
         self.store.run("UPDATE predictions SET turn_id=? WHERE id=?", f"t{self.n - 1}", self.id)
         self.confirm()
-        self.turn(command="deploy-site", trace=[{"t": "gh run list", "r": "R0"}], session="live", corrected=corrected)
+        self.turn(command="selfautomate-library:deploy-site", trace=[{"t": "gh run list", "r": "R0"}], session="live", corrected=corrected)
 
     def test_a_corrected_run(self):
         self.session(corrected=True)
@@ -190,7 +204,7 @@ class DemotionTest(Armed):
             self.turn("look at the parser", ["Edit"], session=f"a{n}")
             here = f"t{self.n}"
             self.store.run("UPDATE predictions SET ran=1, turn_id=? WHERE id=?", here, self.predict(outcome="ran", session=f"a{n}"))
-            self.turn(command="deploy-site", session=f"a{n}")
+            self.turn(command="selfautomate-library:deploy-site", session=f"a{n}")
         commands = [c["id"] for c in library.active(self.store)]
         found = predict.events(self.store, library.active(self.store))
         naive, honest = predict.fit(commands, found)[0], predict.fit(commands, found, predict.own_runs(self.store))[0]

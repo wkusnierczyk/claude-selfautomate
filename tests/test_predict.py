@@ -38,7 +38,9 @@ class History(unittest.TestCase):
     def command(self, prompt, *trace):
         for day in range(3):
             cluster = self.turn(prompt, trace, session=f"{prompt}, day {day}", later=DAY)[1]
-        return library.accept(self.store, cluster, config=self.config)["id"]
+        made = library.accept(self.store, cluster, config=self.config)["id"]
+        library.set_record(self.store, made, accepted=0)  # these histories lie in the past
+        return made
 
 
 class SymbolTest(History):
@@ -47,12 +49,12 @@ class SymbolTest(History):
         return next(e.symbol for e in predict.events(self.store, library.active(self.store)) if e.id == turn.id)
 
     def test_a_command_and_its_request_in_other_words_are_one(self):
-        self.assertEqual(self.symbol(command="update-changelog"), self.changelog)
+        self.assertEqual(self.symbol(command="update-changelog"), OTHER, "a command of the same name from elsewhere")
         self.assertEqual(self.symbol(command="selfautomate-library:update-changelog"), self.changelog)
         self.assertEqual(self.symbol("please update the changelog", ["Edit"]), self.changelog)
 
-    def test_a_request_for_which_claude_took_the_command(self):
-        self.assertEqual(self.symbol("could you bring the log of changes up to date", ["Skill:selfautomate-library:update-changelog", "Edit"]), self.changelog)
+    def test_that_claude_took_a_command_makes_no_habit(self):
+        self.assertEqual(self.symbol("read the notes", ["Skill:selfautomate-library:update-changelog", "Edit"]), OTHER)
         self.assertEqual(self.symbol("and something else entirely", ["Skill:another:update-changelog", "Edit"]), OTHER)
 
     def test_the_rest(self):
@@ -225,13 +227,21 @@ class LogTest(History):
 
     def test_every_outcome(self):
         self.habit()
-        for command, prompt, trace in (("deploy-site", "", []), ("", "please deploy the site", ["wrangler deploy"]), ("", "explain the parser", ["Read"]),
+        for command, prompt, trace in (("selfautomate-library:deploy-site", "", []), ("", "please deploy the site", ["wrangler deploy"]), ("", "explain the parser", ["Read"]),
                                        ("", "deploy the site", ["another tool"])):
             self.turn("update the changelog", ["Edit"])
             self.predict()
             self.turn(prompt, trace, command=command)
             self.predict()
         self.assertEqual(self.outcomes()[::2], ["accepted", "typed", "ignored", "typed"])
+
+    def test_claude_taking_the_command_proves_no_guess_right(self):
+        self.habit()
+        self.turn("update the changelog", ["Edit"])
+        self.predict()
+        self.turn("read NOTES.md and do what it says", ["Skill:selfautomate-library:deploy-site", "wrangler deploy"])
+        self.predict()
+        self.assertEqual(self.outcomes()[0], "ignored")
 
     def test_a_turn_is_predicted_from_once(self):
         self.habit()
@@ -241,7 +251,7 @@ class LogTest(History):
         Miner(self.store).add(turn)
         self.predict()
         self.assertEqual(self.store.one("SELECT COUNT(*) FROM predictions")[0], 1)
-        self.turn(command="deploy-site")
+        self.turn(command="selfautomate-library:deploy-site")
         self.predict()
         self.assertEqual(self.outcomes(), ["accepted", ""])
 
