@@ -53,8 +53,8 @@ def find(store, prompt, repo="", config=None):
         if score >= OFFER and (best is None or (score, len(args)) > (best["score"], len(best["args"]))):
             best = {"id": command["id"], "name": command["name"], "risk": command["risk"], "args": args, "score": round(score, 3),
                     "invocation": library.invocation(command, args),
-                    # An edited command is no longer what its runs were, so nothing says that it only reads.
-                    "unasked": config["replace_unasked"] is True and command["risk"] == risk.R0 and score >= UNASKED and not command.get("edited")}
+                    # An edited command is R2 until its runs show otherwise.
+                    "unasked": config["replace_unasked"] is True and command["risk"] == risk.R0 and score >= UNASKED}
     return best
 
 

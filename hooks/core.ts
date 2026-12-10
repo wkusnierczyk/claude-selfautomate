@@ -124,14 +124,24 @@ export function soon($: EngineInterface, work: () => Promise<unknown>): void {
   })
 }
 
+/** The repository the session is in, its main clone for a work tree; '' outside one. */
+export async function repository($: EngineInterface): Promise<string> {
+  return (await $.session.repo())?.root ?? ''
+}
+
 /** Brings the snapshot up to date, after a turn (with its transcript) or an action (without). */
 export async function refresh($: EngineInterface, options: PluginOptions, transcript = ''): Promise<Snapshot | null> {
-  const { out } = await core($, options, transcript === '' ? ['snapshot'] : ['turn', '--transcript', transcript])
+  const repo = ['--repo', await repository($)]
+  const { out } = await core($, options, transcript === '' ? ['snapshot', ...repo] : ['turn', '--transcript', transcript, ...repo])
   const found = parse(out)
 
   if (found !== null) {
     await update($, snapshot, () => found)
     $.ui.status(line(found))
+
+    for (const notice of found.notices ?? []) {
+      $.ui.toast(notice)
+    }
   }
 
   return found
@@ -149,7 +159,7 @@ export async function breakTie($: EngineInterface, options: PluginOptions, s: Sn
     return null
   }
 
-  const { out } = await core($, options, ['tie', String(s.tie.prediction)], 30_000, reply.text.slice(0, 200))
+  const { out } = await core($, options, ['tie', String(s.tie.prediction), '--repo', await repository($)], 30_000, reply.text.slice(0, 200))
 
   return parse(out)
 }

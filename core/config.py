@@ -11,7 +11,11 @@ DEFAULTS = {
     "show_at": 0.5,
     "predictions": "shadow",
     "tie_breaker": False,
+    "min_predictions": 10,
+    "min_precision": 0.9,
 }
+# The bounds the manifest states, held here too: a setting can come from a file nobody looked at.
+LIMITS = {"keep_days": (7, 365), "show_at": (0.2, 0.99), "min_predictions": (5, 200), "min_precision": (0.7, 1.0)}
 
 
 def load(environ=None):
@@ -47,7 +51,8 @@ def _take(values, key, value):
             number = type(default)(float(value)) if not isinstance(value, bool) else None
         except (TypeError, ValueError, OverflowError):
             return
-        if number is not None and number == number and number >= 0:
+        low, high = LIMITS[key]
+        if number is not None and low <= number <= high:
             values[key] = number
     elif isinstance(value, str):
         values[key] = value

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from core import draft as drafts
-from core import policy
+from core import policy, risk
 from core.config import load as load_config
 
 PLUGIN = "selfautomate-library"
@@ -180,8 +180,8 @@ def set_record(store, command_id, **changes):
 def sync(store, config=None):
     """Picks up what the person changed by hand. Returns the names of the commands that changed, and of those now gone.
 
-    The evidence, and so the risk class, described the text as it was. An edited command may do anything, so it loses
-    its opt-in to auto mode and goes back to prefill at most, until the person arms it again.
+    The evidence, and so the risk class, described the text as it was. An edited command may do anything, so it counts
+    as R2 until its first runs show otherwise, and loses its opt-in to auto mode and its track record.
     """
     changed, gone, where = [], [], folder(config)
     for command in active(store):
@@ -197,8 +197,8 @@ def sync(store, config=None):
                 store.run("UPDATE commands SET status=?, opted_in=0 WHERE id=?", REMOVED, command["id"])
                 gone.append(command["name"])
             else:
-                store.run("UPDATE commands SET version=version+1, opted_in=0, level=MIN(level, ?) WHERE id=?", L2, command["id"])
-                set_record(store, command["id"], digest=digest, edited=time.time())
+                store.run("UPDATE commands SET version=version+1, opted_in=0, risk='R2', level=MIN(level, ?) WHERE id=?", L2, command["id"])
+                set_record(store, command["id"], digest=digest, edited=time.time(), risk_by="an edit", unproven=True)
                 changed.append(command["name"])
             if command["scope"] == USER and (where / ".git").exists():
                 verb = "Remove" if digest is None else "Edit"
@@ -246,13 +246,82 @@ def set_level(store, command_id, level):
     if level > policy.cap(command["risk"]):
         by = f", because of {command['risk_by']}" if command["risk_by"] else ""
         raise Refused(f"{command['name']} is {command['risk']}{by}: at most {LEVEL_NAMES[policy.cap(command['risk'])]}.")
-    if level > policy.HIGHEST:
-        raise Refused(f"This version goes up to {LEVEL_NAMES[policy.HIGHEST]}.")
+    if level > policy.L2:
+        raise Refused("To let a command run by itself takes an opt-in of its own: the arm command.")
     with store.write():
         # Any change of level by hand is a new decision: an opt-in to auto mode given for another level does not carry over.
         store.run("UPDATE commands SET level=?, opted_in=0 WHERE id=?", level, command_id)
         set_record(store, command_id, snoozed_until=0)
     return get(store, command_id)
+
+
+def arm(store, command_id, level, repo, config=None):
+    """The person's opt-in: from now on this command may run by itself when it is predicted. Only here is it ever set."""
+    config = config or load_config()
+    sync(store, config)
+    command = standing(store, get(store, command_id), repo, config)
+    if command["status"] != ACTIVE or level not in (policy.L3, policy.L4):
+        raise Refused("Only a command in the library can run by itself, with a countdown (3) or at once (4).")
+    lacking = policy.unearned(command, policy.Rules.of(config))
+    if lacking:
+        raise Refused(f"{command['name']} cannot run by itself yet. It lacks {' and '.join(lacking)}.")
+    if level > policy.cap(command["risk"]):
+        raise Refused(f"{command['name']} is {command['risk']}: at most {LEVEL_NAMES[policy.cap(command['risk'])]}.")
+    if level > policy.HIGHEST:
+        raise Refused(f"This version goes up to {LEVEL_NAMES[policy.HIGHEST]}.")
+    with store.write():
+        store.run("UPDATE commands SET level=?, opted_in=1 WHERE id=?", level, command_id)
+        set_record(store, command_id, snoozed_until=0, armed=time.time())
+    return get(store, command_id)
+
+
+def standing(store, command, repo, config):
+    """The command with its track record in this repository, counted from its last edit or demotion."""
+    from core.predict import track_record  # it imports this module
+    since = max(command.get("edited", 0), command.get("demoted", 0))
+    return {**command, "level": level_now(command), "record": track_record(store, command["id"], repo, config["show_at"], since)}
+
+
+RUNS_AFTER_EDIT = 3
+
+
+def review_risk(store, found):
+    """Lets a command's class follow what its runs really do. `found`: the stored turns as `predict.events` gives them.
+
+    A worse run raises the class at once and withdraws the opt-in. Only an edit can ever lower it: the edit itself
+    makes the command R2, since nothing is known of the new text, and its first runs then say what it is.
+    """
+    for command in active(store):
+        since = command.get("edited", 0)
+        runs = [json.loads(e.turn["trace_json"]) for e in found if e.symbol == command["id"] and e.ts > since]
+        runs = [r for r in runs if r]
+        if not runs:
+            continue
+        worst, by = risk.of_runs(runs)
+        if command.get("unproven"):
+            if len(runs) >= RUNS_AFTER_EDIT:
+                with store.write():
+                    store.run("UPDATE commands SET risk=? WHERE id=?", worst, command["id"])
+                    set_record(store, command["id"], risk_by=by, unproven=False)
+        elif risk.ORDER[worst] > risk.ORDER.get(command["risk"], 2):
+            with store.write():
+                store.run("UPDATE commands SET risk=?, opted_in=0 WHERE id=?", worst, command["id"])
+                set_record(store, command["id"], risk_by=by)
+                notify(store, f"{command['name']} is now {worst}, because a run used {by}. At most {LEVEL_NAMES[policy.cap(worst)]} from here on.")
+
+
+def notify(store, text):
+    """Something the person should hear of, kept until the next turn can show it."""
+    with store.write():
+        store.set_meta("notices", (store.get_meta("notices") or [])[-9:] + [text])
+
+
+def take_notices(store):
+    with store.write():
+        found = store.get_meta("notices") or []
+        if found:
+            store.set_meta("notices", [])
+    return found
 
 
 def snooze(store, command_id, days=7):
@@ -325,6 +394,11 @@ def add_arguments(sub):
     p.add_argument("command", type=int)
     p.add_argument("level", type=int)
     p.set_defaults(run=_run(lambda store, a: set_level(store, a.command, a.level)))
+    p = sub.add_parser("arm", help="let a command run by itself when predicted: level 3 with a countdown, 4 at once")
+    p.add_argument("command", type=int)
+    p.add_argument("level", type=int)
+    p.add_argument("--repo", default="", help="the repository whose track record counts")
+    p.set_defaults(run=_run(lambda store, a: arm(store, a.command, a.level, a.repo)))
     p = sub.add_parser("snooze", help="do not offer a command for some days")
     p.add_argument("command", type=int)
     p.add_argument("--days", type=int, default=7)

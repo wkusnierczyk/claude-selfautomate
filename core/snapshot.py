@@ -32,26 +32,30 @@ def drafts(store):
     return out
 
 
-def commands(store, status):
+def commands(store, status, repo, config):
+    rules = policy.Rules.of(config)
     out = []
     for row in store.all("SELECT id FROM commands WHERE status=? ORDER BY name, id", status):
-        c = library.get(store, row["id"])
+        c = library.standing(store, library.get(store, row["id"]), repo, config)
         out.append({
             "id": c["id"], "name": c["name"], "scope": c["scope"], "repo": c["repo"], "version": c["version"], "path": c["path"],
             "invocation": library.invocation(c), "title": c["title"], "summary": c["summary"], "why": _why(c["evidence"], c["samples"]),
             "params": [p["name"] for p in (c["template"] or {}).get("params", [])], "risk": c["risk"], "risk_by": c["risk_by"],
             "cues": match.cues(c["template"]) if c["template"] else [],
             "tools": c["tools"], "rules": c["rules"], "once": c["once"], "files": c["evidence"]["files"],
-            "level": min(c["level"], policy.cap(c["risk"])), "snoozed_until": c.get("snoozed_until", 0), "cap": policy.cap(c["risk"]), "settable": min(policy.cap(c["risk"]), policy.HIGHEST), "opted_in": bool(c["opted_in"])})
+            "level": min(c["level"], policy.cap(c["risk"])), "snoozed_until": c.get("snoozed_until", 0), "cap": policy.cap(c["risk"]),
+            "highest": min(policy.cap(c["risk"]), policy.HIGHEST), "record": list(c["record"]), "lacks": policy.unearned(c, rules),
+            "armed": policy.is_armed(c, rules)})
     return out
 
 
-def snapshot(store, predicted=(), tie=None):
-    found, active = drafts(store), commands(store, library.ACTIVE)
-    armed = sum(1 for c in active if c["level"] >= 3 and c["opted_in"])
+def snapshot(store, config, repo="", predicted=(), tie=None, notices=()):
+    """`repo`: where the session is. The track records shown are that repository's, and so is what counts as armed."""
+    found, active = drafts(store), commands(store, library.ACTIVE, repo, config)
+    armed = sum(c["armed"] for c in active)
     return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
-            "retired": commands(store, library.RETIRED), "armed": armed, "registered": bool(store.get_meta("registered")),
-            "tie": tie}
+            "retired": commands(store, library.RETIRED, repo, config), "armed": armed, "registered": bool(store.get_meta("registered")),
+            "tie": tie, "notices": list(notices)}
 
 
 def status_line(s):
@@ -75,17 +79,21 @@ def describe(s):
 def add_arguments(sub):
     p = sub.add_parser("turn", help="after a turn: capture it, and print the snapshot")
     p.add_argument("--transcript", default="", metavar="FILE")
+    p.add_argument("--repo", default="")
     p.set_defaults(run=_turn)
     p = sub.add_parser("tie", help="the model's answer, on standard input, to the question about a prediction")
     p.add_argument("prediction", type=int)
+    p.add_argument("--repo", default="")
     p.set_defaults(run=_tie)
     p = sub.add_parser("snapshot", help="print what the mod draws, as JSON")
-    p.set_defaults(run=lambda _: _print(lambda store, config: snapshot(store)))
+    p.add_argument("--repo", default="")
+    p.set_defaults(run=lambda args: _print(lambda store, config: snapshot(store, config, args.repo)))
     p = sub.add_parser("status", help="print the library and the drafts")
+    p.add_argument("--repo", default="")
     p.set_defaults(run=_status)
 
 
-def _predict(store, config, session):
+def _predict(store, config, session, repo):
     """([the guess after a turn, with what the policy lets it do], the question to the model or None).
 
     Neither in shadow mode, where the guess is only logged.
@@ -96,10 +104,9 @@ def _predict(store, config, session):
     tie = tiebreak.question(store, config, found)
     if tie:
         return [], tie
-    command = library.get(store, found["command"])
+    command = library.standing(store, library.get(store, found["command"]), repo, config)
     # The core says what may be done at an idle prompt; whether the prompt is idle, the mod knows when it acts.
-    command["level"] = library.level_now(command)
-    action = policy.decide(found, command, policy.State(idle=True), config["show_at"])
+    action = policy.decide(found, command, policy.State(idle=True), policy.Rules.of(config))
     if action == policy.NONE:
         return [], None
     store.run("UPDATE predictions SET shown_as=? WHERE id=?", action, found["id"])
@@ -108,17 +115,18 @@ def _predict(store, config, session):
 
 def _turn(args):
     def act(store, config):
-        predicted, tie = [], None
+        predicted, tie, repo = [], None, args.repo
         if args.transcript and not ingest.is_off():
             try:
                 turns = ingest.ingest(store, args.transcript, config)
                 ingest.tidy(store, config)
                 library.sync(store, config)
                 if turns:
-                    predicted, tie = _predict(store, config, turns[-1].session)
+                    repo = turns[-1].repo
+                    predicted, tie = _predict(store, config, turns[-1].session, repo)
             except Exception as e:  # noqa: BLE001, what is already known is still worth showing
                 ingest.log_failure(e)
-        return snapshot(store, predicted, tie)
+        return snapshot(store, config, repo, predicted, tie, library.take_notices(store))
     return _print(act)
 
 
@@ -127,7 +135,7 @@ def _tie(args):
 
     def act(store, config):
         found = tiebreak.answer(store, config, args.prediction, text)
-        return snapshot(store, [found] if found else [])
+        return snapshot(store, config, args.repo, [found] if found else [])
     return _print(act)
 
 
@@ -137,7 +145,7 @@ def _print(act):
     return 0
 
 
-def _status(_):
+def _status(args):
     with Store() as store:
-        print(describe(snapshot(store)))
+        print(describe(snapshot(store, settings.load(), args.repo)))
     return 0

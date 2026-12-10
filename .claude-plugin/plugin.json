@@ -1,6 +1,6 @@
 {
   "name": "selfautomate",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Turns requests you keep repeating into commands, predicts when you need one, and runs only the ones you armed.",
   "author": {
     "name": "Waclaw Kusnierczyk"
@@ -68,6 +68,22 @@
       "title": "Let the model break a tie",
       "description": "When two commands are about equally likely, ask the session's model which. It reads the conversation again from the cache, on at most one prediction in ten, and its choice is only ever suggested. Needs Predictions set to show.",
       "default": false
+    },
+    "min_predictions": {
+      "type": "number",
+      "title": "Auto mode: predictions needed",
+      "description": "How many predictions of a command must have come out, in the same repository, before you can let it run by itself there.",
+      "default": 10,
+      "min": 5,
+      "max": 200
+    },
+    "min_precision": {
+      "type": "number",
+      "title": "Auto mode: precision needed",
+      "description": "The share of those predictions that must have been right.",
+      "default": 0.9,
+      "min": 0.7,
+      "max": 1
     }
   },
   "types": "./types/index.d.ts"

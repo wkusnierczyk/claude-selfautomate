@@ -77,7 +77,7 @@ class LibraryTest(unittest.TestCase):
         path.write_text(path.read_text().replace("disable-model-invocation", "x") + "\nThen push.\n")
         library.sync(self.store, self.config)
         c = library.get(self.store, c["id"])
-        self.assertEqual((c["level"], c["opted_in"]), (2, 0))
+        self.assertEqual((c["level"], c["opted_in"], c["risk"], c["risk_by"]), (2, 0, "R2", "an edit"))
 
     def test_deleted_by_hand(self):
         c = self.accept(self.cluster())
@@ -163,7 +163,7 @@ class LibraryTest(unittest.TestCase):
         for level in (-1, 5):
             with self.assertRaises(Refused):
                 library.set_level(self.store, c["id"], level)
-        with self.assertRaisesRegex(Refused, "goes up to prefill"):
+        with self.assertRaisesRegex(Refused, "opt-in of its own"):
             library.set_level(self.store, c["id"], 3)
 
     def test_a_change_of_level_withdraws_the_opt_in(self):
