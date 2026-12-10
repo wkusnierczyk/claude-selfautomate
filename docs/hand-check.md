@@ -51,7 +51,7 @@ Driven once through a pseudo-terminal on 2026-12-10, with Claude Code 2.1.332: t
 
 ## 0.7.0
 
-- [ ] *Try it out* on a worded draft comes back with a result you agree with, and the repository has no work tree left over (`git worktree list`).
+- [ ] *Try it out* on a worded draft comes back with a result you agree with, and the repository is as it was: no work tree, branch, tag or stash more or less.
 - [ ] The pairs under *One intent?* are worth looking at, and merging two does what you expect.
 - [ ] *Copy for CLAUDE.md* puts the rule on the clipboard, also from the desktop app.
 - [ ] After some weeks, the commands marked for retiring are the right ones.

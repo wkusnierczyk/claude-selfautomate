@@ -45,7 +45,7 @@ Then `/selfautomate backfill` once, so that it starts from your past sessions ra
 
 - **Drafts** are requests you repeated at least three times, in two sessions, on two days within 30 days. Unfold one to see the prompts it came from, what the runs did, and the whole file it would become.
   - *Let the model word it* sends that one cluster to a small model, which writes the title, the description and the steps. Without it the draft is made of your prompts alone.
-  - *Try it out* runs a worded draft once, in a throwaway work tree with the arguments of a past run, and compares what it did with what the past runs did. A draft that did something else cannot be accepted until it is worded again. It costs a model run, and a draft of class R2 is never tried.
+  - *Try it out* runs a worded draft once, in a throwaway copy of the repository with the arguments of a past run, and compares what it did with what the past runs did. A draft that did something else cannot be accepted until it is worded again. It costs a model run, and a draft of class R2 is never tried. Nobody watches a trial, so it may only read, and write files inside the copy. A command it wants to run, such as `git commit` or your tests, is refused there and still counted, so the comparison is of what the draft set out to do.
   - *Accept* puts it into your library. *Accept for this repository* writes it to `.claude/skills` and leaves the commit to you.
 - **Library** holds the commands you accepted. The first time, *Install the library* registers it with Claude Code. After that, `/reload-plugins` loads what you add.
 
