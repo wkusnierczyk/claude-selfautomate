@@ -10,8 +10,8 @@ Detecting repeats and drafting skills from them already exists in several tools.
 |:-|:-|:-|:-|
 | 0.1.0 | 0. Replay | Reads past sessions and lists the commands they would have produced | built |
 | 0.2.0 | 1. Detection, drafts, pane | Live capture, drafts, the library, the panel | built |
-| 0.3.0 | 2. Interception | Offers the command when you type a request it covers | next |
-| 0.4.0 | 3. Shadow mode | Predicts and logs, shows nothing | planned |
+| 0.3.0 | 2. Interception | Offers the command when you type a request it covers | built |
+| 0.4.0 | 3. Shadow mode | Predicts and logs, shows nothing | next |
 | 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | planned |
 | 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | planned |
 | 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | planned |
@@ -50,6 +50,12 @@ Then `/selfautomate backfill` once, so that it starts from your past sessions ra
 
 `/selfautomate status` prints the same as text, and `/selfautomate replay` runs the replay.
 
+### When you type a request a command covers
+
+Type "update the changelog for 2.4.1" when you have such a command, and you are asked whether to run it instead, with its arguments filled in. Say no, dismiss the question or type something else, and your request goes out as you typed it. The same happens if anything fails.
+
+A request is offered its command only when the command covers all of it. "Update the changelog and email the team", "don't update the changelog" and "why did you update the changelog" are left alone.
+
 ### The library
 
 It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugin of its own, so nothing generated goes into this one. Each change is a commit. Edit a command's file as you like: the change is picked up and committed. An edited command loses its opt-in to auto mode, because what was known about it described the old text.
@@ -66,7 +72,7 @@ The worst action of all runs sets the class. Only R0 commands may be started by 
 
 ### Settings
 
-In `/config`: days to keep prompts, folders to ignore, the model for drafts, the library's folder.
+In `/config`: days to keep prompts, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
 
 ## Privacy
 
