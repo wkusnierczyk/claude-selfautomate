@@ -61,6 +61,10 @@ declare module 'claude-code' {
       /** What the last action came to, and whether one runs. */
       note: string
       isBusy: boolean
+      /** The prediction the person waved away, by id: the band leaves it out. */
+      waved: number
+      /** The drafts the band has shown and the person has answered, by cluster. Kept in the store as well. */
+      seen: number[]
     }
   }
 }

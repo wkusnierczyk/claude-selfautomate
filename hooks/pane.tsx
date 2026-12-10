@@ -152,6 +152,11 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
           onPress={() => backfill($, options)}
         />
       )}
+      {group('Predicted now', (s?.predicted ?? []).map(p => (
+        <Text>
+          {s?.library.find(c => c.id === p.command)?.name ?? ''} <Text dimColor>{p.p.toFixed(2)} · {p.reason}</Text>
+        </Text>
+      )))}
       {group('Library', (s?.library ?? []).map(command))}
       {group('Drafts', (s?.drafts ?? []).map(draft))}
       {group('Retired', (s?.retired ?? []).map(c => <Text dimColor>{c.name}</Text>))}

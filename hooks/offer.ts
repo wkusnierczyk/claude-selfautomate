@@ -1,6 +1,6 @@
 import type { EngineInterface, PluginOptions, PromptSubmitInput } from 'claude-code'
 
-import { core, view } from './core'
+import { core, soon, view } from './core'
 
 const RUN = 'Run the command'
 const SEND = 'Send as typed'
@@ -70,7 +70,7 @@ export function runInPlaceOf($: EngineInterface, invocation: string, typed: stri
   const [, command = '', args = ''] = /^\/(\S+)\s*([\s\S]*)$/.exec(invocation) ?? []
 
   // After this hook has answered: a command waits for the session to be idle, and the session waits for the hook.
-  $.clock.after(0, async () => {
+  soon($, async () => {
     try {
       await $.command.run({ command, args })
     } catch {
