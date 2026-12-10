@@ -9,8 +9,8 @@ Detecting repeats and drafting skills from them already exists in several tools.
 | Release | Phase | What it adds | State |
 |:-|:-|:-|:-|
 | 0.1.0 | 0. Replay | Reads past sessions and lists the commands they would have produced | built |
-| 0.2.0 | 1. Detection, drafts, pane | Live capture, drafts, the library, the panel | next |
-| 0.3.0 | 2. Interception | Offers the command when you type a request it covers | planned |
+| 0.2.0 | 1. Detection, drafts, pane | Live capture, drafts, the library, the panel | built |
+| 0.3.0 | 2. Interception | Offers the command when you type a request it covers | next |
 | 0.4.0 | 3. Shadow mode | Predicts and logs, shows nothing | planned |
 | 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | planned |
 | 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | planned |
@@ -27,13 +27,53 @@ python3 claude-selfautomate/core/cli.py replay
 
 It lists the clusters of repeated requests it would have promoted, the most valuable first, and ends with a verdict. Below about five worthwhile clusters the plugin will not pay for itself. Read the list as well as the number: one intent can split over several clusters.
 
-The replay needs Python 3.9 or newer and nothing else. It reads `~/.claude/projects`, writes nothing and calls no model. Its output quotes your prompts, with recognised secrets masked, so look before you share it.
+The replay reads `~/.claude/projects`, writes nothing and calls no model. Its output quotes your prompts, with recognised secrets masked, so look before you share it.
+
+## Install
+
+You need Python 3.9 or newer as `python3`, git, and Claude Code 2.1.287 or newer, in the terminal or the desktop app's Code tab.
+
+```
+/plugin install selfautomate --marketplace wkusnierczyk/claude-selfautomate
+```
+
+Then `/selfautomate backfill` once, so that it starts from your past sessions rather than from nothing.
+
+## Use
+
+`/selfautomate` opens the panel.
+
+- **Drafts** are requests you repeated at least three times, in two sessions, on two days within 30 days. Unfold one to see the prompts it came from, what the runs did, and the whole file it would become.
+  - *Let the model word it* sends that one cluster to a small model, which writes the title, the description and the steps. Without it the draft is made of your prompts alone.
+  - *Accept* puts it into your library. *Accept for this repository* writes it to `.claude/skills` and leaves the commit to you.
+- **Library** holds the commands you accepted. The first time, *Install the library* registers it with Claude Code. After that, `/reload-plugins` loads what you add.
+
+`/selfautomate status` prints the same as text, and `/selfautomate replay` runs the replay.
+
+### The library
+
+It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugin of its own, so nothing generated goes into this one. Each change is a commit. Edit a command's file as you like: the change is picked up and committed. An edited command loses its opt-in to auto mode, because what was known about it described the old text.
+
+### Risk
+
+| Class | What the runs did |
+|:-|:-|
+| R0 | Only read |
+| R1 | Wrote inside the work tree, in ways git can undo |
+| R2 | Anything else: the network, deletions, other folders, your own scripts, whatever is unknown |
+
+The worst action of all runs sets the class. Only R0 commands may be started by Claude itself. A command asks for permission just as the typed request would: only reading is ever pre-approved.
+
+### Settings
+
+In `/config`: days to keep prompts, folders to ignore, the model for drafts, the library's folder.
 
 ## Privacy
 
-- Everything runs on your machine. Version 0.1.0 sends nothing anywhere.
-- Of each turn it uses your prompt and the *names* of the actions that followed (`git commit`, `Edit`, `pytest`). It drops tool output, file contents and Claude's replies.
-- Secrets are masked before anything else happens to a prompt. Masking knows the shapes of common keys and tokens, and values after words such as `password`. It cannot recognise a secret that looks like an ordinary word.
+- Everything runs on your machine, except the drafting you ask for. *Let the model word it* sends one cluster's prompts, action names and corrections through your own Claude Code login.
+- Of each turn it keeps your prompt, the *names* of the actions that followed (`git commit`, `Edit`, `pytest`), the kinds of files written (`src/**/*.py`), the repository and the branch. Never tool output, file contents or Claude's replies.
+- It is kept in `~/.claude/selfautomate/`, readable by you only, for 90 days. Counts and the commands you accepted stay. Deleting the folder forgets everything. Uninstalling the plugin does not delete it.
+- Secrets are masked before anything is written. Masking knows the shapes of common keys and tokens, and values after words such as `password`. It cannot recognise a secret that looks like an ordinary word.
 
 ## Development
 
