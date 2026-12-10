@@ -33,8 +33,8 @@ class ParseTest(unittest.TestCase):
                 self.assertEqual(names(command), expected)
 
     def test_nested_commands_are_found(self):
-        self.assertEqual(names('echo "$(git push)" `rm x`'), ["git push", "rm", "echo"])
-        self.assertEqual(names("diff <(curl a) b"), ["curl", "diff"])
+        self.assertEqual(names('echo "$(git push)" $(rm x)'), ["git push", "rm", "echo"])
+        self.assertEqual(names("(cd a && make) && ls"), ["cd", "make", "ls"])
 
     def test_a_quoted_operator_does_not_split(self):
         self.assertEqual(names("echo 'a && rm b'"), ["echo"])
@@ -51,7 +51,9 @@ class ParseTest(unittest.TestCase):
 
     def test_what_cannot_be_followed_is_none(self):
         for command in ["echo 'open", 'echo "open', "echo $(ls", "cat <<E\nno end", "cat <<E\n$(rm x)\nE",
-                        "function f { rm x; }"]:
+                        "function f { rm x; }", "f() { rm x; }", "echo `rm x`", "diff <(curl a) b", "echo $((1 + 1))", "echo $'x'", "x=(a b)", "echo {a,b}",
+                        "{ ls; }", "[[ a == b ]]", "((x = 1))", "echo x >! y", "echo ${x:-y}", "case a in a) ls;; esac", "ls =(rm x)", "=ls", "if ls; fi fi",
+                        "done", "for PATH in a; do ls; done", "echo $x[1]", "ls &! x", "ls\r", "echo <<E\nE x", "(ls) x", "exec ls", "ls >", "echo \\"]:
             with self.subTest(command):
                 self.assertIsNone(shell.parse(command))
 
