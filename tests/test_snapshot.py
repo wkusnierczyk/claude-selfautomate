@@ -82,6 +82,28 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual(store.one("SELECT COUNT(*) FROM turns")[0], 1)
         self.assertEqual(json.loads(self.run_cli("turn", "--transcript", "/nowhere")[1])["drafts"], [])
 
+    def test_in_shadow_mode_a_guess_is_logged_and_shown_nowhere(self):
+        with Store() as store:
+            for what in ("changelog", "readme"):
+                library.accept(store, self.fill(store, what), config=self.config)
+        paths = []
+        for n in range(8):
+            t = Transcript(session=f"live{n}", start=f"2026-11-{n + 1:02}T10:00:00+00:00", cwd="/r")
+            for what in ("changelog", "readme") if n < 7 else ("changelog",):
+                t.prompt(f"update the {what} for 3.{n}.0")
+                t.tool("Edit", file_path="/r/x.md")
+            paths.append(t.write(os.path.join(self.dir, "p", f"{n}.jsonl")))
+        for path in paths:
+            out = json.loads(self.run_cli("turn", "--transcript", path)[1])
+            self.assertEqual(out["predicted"], [])
+            self.assertEqual({k for k in out if "predict" in k or "guess" in k}, {"predicted"})
+        with Store() as store:
+            [(name, p, shown)] = [tuple(r) for r in store.all(
+                "SELECT c.name, p, shown_as FROM predictions JOIN commands c ON c.id=cmd_id ORDER BY ts DESC LIMIT 1")]
+        self.assertEqual((name, shown), ("update-readme", "shadow"))
+        self.assertGreater(p, 0.5)
+        self.assertNotIn("update-readme is next", self.run_cli("status")[1])
+
     def test_status_is_text(self):
         self.assertIn("backfill", self.run_cli("status")[1])
         with Store() as store:

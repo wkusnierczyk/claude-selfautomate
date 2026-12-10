@@ -4,14 +4,14 @@ import { core, refresh } from './core'
 import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
 import { backfill, drawPane, PANE } from './pane'
 
-const USAGE = 'Usage: /selfautomate [status | backfill | replay]. Without a word it opens the panel.'
+const USAGE = 'Usage: /selfautomate [status | stats | backfill | replay]. Without a word it opens the panel.'
 
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'selfautomate',
       description: 'Commands made from your repeated requests: open the panel',
-      argumentHint: '[status | backfill | replay]',
+      argumentHint: '[status | stats | backfill | replay]',
     })
     // Not awaited: the first prompt need not wait for it.
     void refresh($, options)
@@ -61,7 +61,7 @@ export const register: Register = (on, options) => {
       return { text: await backfill($, options), isTextDisplayOnly: true }
     }
 
-    if (word === 'status' || word === 'replay') {
+    if (word === 'status' || word === 'replay' || word === 'stats') {
       // For the person alone: both quote prompts of other sessions, which this conversation has no need of.
       const { out, error } = await core($, options, [word], 600_000)
 

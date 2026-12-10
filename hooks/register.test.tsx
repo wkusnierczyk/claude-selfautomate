@@ -191,9 +191,10 @@ for (const [name, snapshot] of [['missing', ''], ['broken', '{'], ['older', { ..
 }
 
 test('the words of the command', async ($, on) => {
-  engine(on, { status: 'sa: 1 draft', backfill: '12 turns added.', replay: 'Gate: go.' })
+  engine(on, { status: 'sa: 1 draft', backfill: '12 turns added.', stats: 'Logged: nothing yet', replay: 'Gate: go.' })
   expect((await open($, 'status')).text).toBe('sa: 1 draft')
   expect((await open($, 'backfill')).text).toBe('12 turns added.')
+  expect((await open($, 'stats')).text).toBe('Logged: nothing yet')
   expect((await open($, 'replay')).text).toBe('Gate: go.')
   expect((await open($, 'frobnicate')).text).toContain('Usage')
 })

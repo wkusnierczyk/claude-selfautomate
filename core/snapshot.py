@@ -3,7 +3,7 @@ import json
 import sys
 import time
 
-from core import draft, ingest, library, match
+from core import draft, ingest, library, match, predict
 from core import config as settings
 from core.store import Store
 
@@ -86,9 +86,12 @@ def _turn(args):
     def act(store, config):
         if args.transcript and not ingest.is_off():
             try:
-                ingest.ingest(store, args.transcript, config)
+                turns = ingest.ingest(store, args.transcript, config)
                 ingest.tidy(store, config)
                 library.sync(store, config)
+                if turns:
+                    # Shadow mode: the guess goes to the log and nowhere else. `predicted` below stays empty.
+                    predict.after_turn(store, turns[-1].session, "shadow")
             except Exception as e:  # noqa: BLE001, what is already known is still worth showing
                 ingest.log_failure(e)
         return snapshot(store)
