@@ -75,14 +75,14 @@ def evidence(store, cluster_id):
     return {
         "cluster": cluster_id, "support": row["support"], "sessions": row["sessions"], "days": row["days"],
         "first_seen": row["first_seen"], "last_seen": row["last_seen"], "value": row["value"], "usual": json.loads(row["trace_json"]),
-        "turns": [t["id"] for t in turns], "samples": list(dict.fromkeys(t["prompt"] for t in turns)),
+        "turns": [t["id"] for t in turns], "prompts": [t["prompt"] for t in turns], "samples": list(dict.fromkeys(t["prompt"] for t in turns)),
         "repos": sorted({t["repo"] for t in turns}), "traces": [json.loads(t["trace_json"]) for t in turns],
         "files": sorted({f for t in turns for f in json.loads(t["files_json"])}), "corrections": list(dict.fromkeys(corrections))}
 
 
 def build(found, words=None):
     """The draft of a cluster's evidence. `words` is the model's answer, checked by `checked`, or None."""
-    template = slots.learn(found["samples"][:20])
+    template = slots.learn(found["prompts"][:20])
     names = [p["name"] for p in template.params] if template else []
     level, by = risk.of_runs(found["traces"])
     rules, once = risk.grants(found["traces"])
@@ -149,7 +149,7 @@ def checked(answer):
 
 def prompt_for(found):
     """Everything the model gets: one cluster's prompts, templates of its actions, and the corrections."""
-    template = slots.learn(found["samples"][:20])
+    template = slots.learn(found["prompts"][:20])
     runs = [[i["t"] + (" (failed)" if i.get("e") else "") for i in t][:40] for t in found["traces"] if t][:3]
     data = {"requests": [s[:500] for s in found["samples"][:5]], "common_form": template.text if template else None,
             "parameters": template.params if template else [], "actions_of_recent_runs": runs,
