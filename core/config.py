@@ -8,6 +8,7 @@ DEFAULTS = {
     "draft_model": "haiku",
     "library_dir": "~/.claude/selfautomate-library",
     "replace_unasked": False,
+    "show_at": 0.5,
 }
 
 

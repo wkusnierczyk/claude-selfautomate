@@ -167,17 +167,21 @@ class ModelTest(unittest.TestCase):
 
 
 class CalibrationTest(unittest.TestCase):
-    def test_with_nothing_to_go_on_it_changes_nothing(self):
+    def test_with_nothing_to_go_on_it_is_never_sure(self):
         same = predict.calibration([])
-        for p in (0.01, 0.5, 0.97):
-            self.assertAlmostEqual(same(p), p, places=5)
+        for p, expected in ((0.01, 0.01), (0.5, 0.5), (0.97, 0.5)):
+            self.assertAlmostEqual(same(p), expected, places=5)
+
+    def test_it_is_no_surer_than_its_successes_allow(self):
+        self.assertAlmostEqual(predict.calibration([(0.9, True)] * 8)(0.999), 0.9)
 
     def test_overconfidence_is_taken_down(self):
         fixed = predict.calibration([(0.9, n % 2 == 0) for n in range(200)])
         self.assertAlmostEqual(fixed(0.9), 0.5, delta=0.05)
 
     def test_a_few_outcomes_move_it_a_little(self):
-        self.assertGreater(predict.calibration([(0.9, False)])(0.9), 0.6)
+        fixed = predict.calibration([(0.9, True)] * 20 + [(0.9, False)])
+        self.assertTrue(0.8 < fixed(0.9) < 0.96)
 
     def test_order_is_kept(self):
         worse = predict.calibration([(0.9, False), (0.1, True)] * 100)
@@ -192,6 +196,84 @@ class TriggerTest(unittest.TestCase):
                                                          "after writing *.md", "after writing *.py", "early in a session"])
         self.assertIn("late in a long session", predict.triggers({**turn, "ts": 1e5}, 0.0))
         self.assertIn("on a branch like dev-N.N.N", predict.triggers({**turn, "branch": "dev-0.4.0"}, 0.0))
+
+
+class LogTest(History):
+    def predict(self, session="s"):
+        return predict.after_turn(self.store, session)
+
+    def outcomes(self):
+        return [r["outcome"] for r in self.store.all("SELECT outcome FROM predictions ORDER BY ts")]
+
+    def habit(self, times=12):
+        """Every changelog is followed by a deploy."""
+        for n in range(times):
+            self.turn("update the changelog", ["Edit"], session=f"h{n}")
+            self.turn("deploy the site", ["wrangler deploy"], session=f"h{n}")
+
+    def test_a_habit_is_predicted_with_its_reason(self):
+        self.habit()
+        self.turn("update the changelog", ["Edit"])
+        found = self.predict()
+        self.assertEqual((found["command"], found["layer"]), (self.deploy, 1))
+        self.assertTrue(0.6 < found["p"] < 0.95)
+        self.assertTrue(found["reason"])
+
+    def test_every_outcome(self):
+        self.habit()
+        for command, prompt, trace in (("deploy-site", "", []), ("", "please deploy the site", ["wrangler deploy"]), ("", "explain the parser", ["Read"]),
+                                       ("", "deploy the site", ["another tool"])):
+            self.turn("update the changelog", ["Edit"])
+            self.predict()
+            self.turn(prompt, trace, command=command)
+            self.predict()
+        self.assertEqual(self.outcomes()[::2], ["accepted", "typed", "ignored", "typed"])
+
+    def test_a_turn_is_predicted_from_once(self):
+        self.habit()
+        turn, _ = self.turn("update the changelog", ["Edit"])
+        self.predict()
+        turn.trace.append({"t": "git commit", "r": "R1"})
+        Miner(self.store).add(turn)
+        self.predict()
+        self.assertEqual(self.store.one("SELECT COUNT(*) FROM predictions")[0], 1)
+        self.turn(command="deploy-site")
+        self.predict()
+        self.assertEqual(self.outcomes(), ["accepted", ""])
+
+    def test_with_no_commands_or_an_unknown_session_there_is_nothing(self):
+        self.assertIsNone(self.predict("nowhere"))
+        self.store.run("UPDATE commands SET status='removed'")
+        self.turn("update the changelog", ["Edit"])
+        self.assertIsNone(self.predict())
+
+    def test_a_project_command_is_not_predicted_elsewhere(self):
+        self.habit()
+        self.store.run("UPDATE commands SET scope='project', repo='/r' WHERE id=?", self.deploy)
+        self.turn("update the changelog", ["Edit"], repo="/other")
+        self.assertNotEqual(self.predict()["command"], self.deploy)
+
+    def test_measures_against_values_worked_out_by_hand(self):
+        rows = [(0.9, True), (0.8, False), (0.6, True), (0.2, False), (0.1, True)]
+        self.assertEqual(predict.measure(rows, 0.5), {"predictions": 5, "shown": 3, "right": 2, "precision": 0.667, "coverage": 0.6,
+                                                      "brier": round((0.01 + 0.64 + 0.16 + 0.04 + 0.81) / 5, 4)})
+        self.assertEqual(predict.measure([], 0.5)["precision"], None)
+
+    def test_the_track_record_is_of_one_repository_and_of_what_would_show(self):
+        for n, (repo, p, outcome, layer) in enumerate([("/r", 0.9, "accepted", 1), ("/r", 0.9, "ignored", 1), ("/r", 0.9, "typed", 1), ("/r", 0.9, "", 1),
+                                                       ("/r", 0.3, "ignored", 1), ("/q", 0.9, "ignored", 1), ("/r", 0.9, "accepted", 2)]):
+            self.store.run("INSERT INTO predictions(ts, session, repo, turn_id, cmd_id, p, layer, shown_as, outcome) VALUES(?,?,?,?,?,?,?,?,?)",
+                           n, "s", repo, f"x{n}", self.deploy, p, layer, "shadow", outcome)
+        self.assertEqual(predict.track_record(self.store, self.deploy, "/r", 0.5), (3, 2))
+
+    def test_the_backtest_is_honest_about_a_history_with_no_pattern(self):
+        rng = random.Random(7)
+        for n in range(150):
+            text, act = rng.choice([("update the changelog", "Edit"), ("deploy the site", "wrangler deploy")] + [(f"look into matter {n}", "Read")] * 12)
+            self.turn(text, [act], session=f"r{n // 10}")
+        s = predict.stats(self.store, 0.5)
+        self.assertLess(s["backtest"]["shown"], 5)
+        self.assertIn("would have made", predict.describe(s))
 
 
 class PairsTest(History):
