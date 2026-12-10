@@ -10,7 +10,7 @@ const LEVELS = ['off', 'suggest', 'prefill', 'countdown', 'immediate']
 
 export async function drawPane($: EngineInterface, e: any, options: PluginOptions) {
   const { Box, Button, Text } = $.ui.resolve(e) as any
-  const { snapshot: s, unfolded: open, note: said, isBusy } = await view($)
+  const { snapshot: s, unfolded: open, note: said, isBusy, trouble } = await view($)
   const now = s?.at ?? 0
 
   const field = (name: string, value: string) =>
@@ -244,8 +244,9 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
           />
         </Box>
       )}
-      {isEmpty && <Text dimColor>Nothing repeated often enough yet.</Text>}
-      {isEmpty && !isBusy && (
+      {trouble !== '' && <Text color="error">Selfautomate is not working: {trouble}</Text>}
+      {isEmpty && trouble === '' && <Text dimColor>Nothing repeated often enough yet.</Text>}
+      {isEmpty && trouble === '' && !isBusy && (
         <Button
           key="backfill"
           label="Read my past sessions"

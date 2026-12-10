@@ -89,6 +89,8 @@ declare module 'claude-code' {
       /** What the last action came to, and whether one runs. */
       note: string
       isBusy: boolean
+      /** Why the core gave no snapshot the last time it was asked; '' when it did. */
+      trouble: string
       /** The prediction the person waved away, by id: the band leaves it out. */
       waved: number
       /** The prediction about to run by itself, and the seconds left. */

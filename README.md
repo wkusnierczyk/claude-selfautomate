@@ -125,6 +125,10 @@ In `/config`: days to keep prompts, the number of commands to keep, predictions 
 - It is kept in `~/.claude/selfautomate/`, readable by you only, for 90 days. Counts and the commands you accepted stay. Deleting the folder forgets everything. Uninstalling the plugin does not delete it.
 - Secrets are masked before anything is written. Masking knows the shapes of common keys and tokens, and values after words such as `password`. It cannot recognise a secret that looks like an ordinary word.
 
+## When something is wrong
+
+The panel and the status line say so (`sa: not working`), with the reason in one line. Each failure is also written to `~/.claude/selfautomate/errors.log`: the time, the version, what was being done, the kind of error and the place in the code. Never a prompt, and not the error's own text, which could quote one.
+
 ## Development
 
 ```sh

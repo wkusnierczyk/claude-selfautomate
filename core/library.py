@@ -78,12 +78,14 @@ def _git(where, *args, check=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG_")}
     env["GIT_TERMINAL_PROMPT"] = "0"
     options = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
-    if not subprocess.run(["git", "config", "user.email"], cwd=where, env=env, capture_output=True, text=True).stdout.strip():
-        options += ["-c", "user.name=selfautomate", "-c", "user.email=selfautomate@localhost"]
     try:
+        if not subprocess.run(["git", "config", "user.email"], cwd=where, env=env, capture_output=True, text=True, timeout=30).stdout.strip():
+            options += ["-c", "user.name=selfautomate", "-c", "user.email=selfautomate@localhost"]
         return subprocess.run(["git", *options, *args], cwd=where, env=env, capture_output=True, text=True, check=check, timeout=30).stdout
     except FileNotFoundError:
         raise Refused("git is needed to keep the library, and was not found.") from None
+    except subprocess.TimeoutExpired:
+        raise Refused(f"git {args[0]} took longer than half a minute in the library and was stopped.") from None
     except subprocess.CalledProcessError as e:
         raise Refused(f"git {args[0]} failed in the library: {(e.stderr or e.stdout).strip()[:300]}") from None
 
