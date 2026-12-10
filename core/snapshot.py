@@ -3,7 +3,7 @@ import json
 import sys
 import time
 
-from core import draft, ingest, library
+from core import draft, ingest, library, match
 from core import config as settings
 from core.store import Store
 
@@ -41,6 +41,7 @@ def commands(store, status):
             "id": c["id"], "name": c["name"], "scope": c["scope"], "repo": c["repo"], "version": c["version"], "path": c["path"],
             "invocation": library.invocation(c), "title": c["title"], "summary": c["summary"], "why": _why(c["evidence"], c["samples"]),
             "params": [p["name"] for p in (c["template"] or {}).get("params", [])], "risk": c["risk"], "risk_by": c["risk_by"],
+            "cues": match.cues(c["template"]) if c["template"] else [],
             "tools": c["tools"], "rules": c["rules"], "once": c["once"], "files": c["evidence"]["files"],
             "level": min(c["level"], CAP.get(c["risk"], 0)), "cap": CAP.get(c["risk"], 0), "opted_in": bool(c["opted_in"])})
     return out
