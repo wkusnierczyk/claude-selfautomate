@@ -13,8 +13,8 @@ Detecting repeats and drafting skills from them already exists in several tools.
 | 0.3.0 | 2. Interception | Offers the command when you type a request it covers | built |
 | 0.4.0 | 3. Shadow mode | Predicts and logs, shows nothing | built |
 | 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | built |
-| 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | next |
-| 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | planned |
+| 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | built |
+| 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | next |
 
 ## Is it worth it for you?
 
@@ -69,14 +69,37 @@ Set *Predictions* to `show` in `/config` to have a likely command offered above 
 | off | Nothing. It still runs by name. |
 | suggest | It is shown above the prompt. A new command starts here. |
 | prefill | It is also put into the prompt box, if that is empty. Enter sends it. |
+| countdown | It runs by itself after a countdown. Typing anything cancels it. Needs auto mode. |
+| immediate | It runs by itself at once, and a note says so. Needs auto mode. |
 
 *Let the model break a tie*, off by default, asks the session's model when two commands are about equally likely, on at most one prediction in ten. Its choice is only ever suggested.
 
 In the panel you can also snooze a command for a week, retire one you no longer use, and restore it.
 
+### Auto mode
+
+No command runs by itself unless every one of these holds:
+
+1. You turned auto mode on, and allowed it in this repository: `/selfautomate auto on`.
+2. You armed this command, in a question of its own.
+3. It has earned it: at least ten of its predictions came out in this repository, nine in ten of them right. Its own runs do not count.
+4. Its risk class allows it: R0 up to *immediate*, R1 up to *countdown*, R2 never.
+5. Something would still ask before a command it has not been allowed: not with permissions bypassed, nor where a rule allows every command.
+6. The turn that just ended was one you asked for. Nothing chains, and no notification, schedule or other session can set a run off.
+7. The session is idle and the prompt box is empty.
+8. The command's file is the one you accepted, and it takes no parameters.
+
+All of it is checked again in the moment before the run. The run itself asks for permission as any request of yours would.
+
+**To stop it:** `/selfautomate auto off` stops everything, everywhere, at once. Cancelling a countdown, interrupting a run or correcting what it did puts that command back to *prefill*, and it has to earn auto mode again.
+
+A command that only reads is rare among what people repeat. Most repeated work commits, pushes or deploys, which is R2, so do not be surprised when nothing of yours can be armed.
+
+What auto mode cannot protect you from: a program that already runs as you can change this plugin's store, as it can change anything else of yours.
+
 ### The library
 
-It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugin of its own, so nothing generated goes into this one. Each change is a commit. Edit a command's file as you like: the change is picked up and committed. An edited command loses its opt-in to auto mode, because what was known about it described the old text.
+It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugin of its own, so nothing generated goes into this one. Each change is a commit. Edit a command's file as you like: the change is picked up and committed. An edited command counts as R2 until it has run three times, and loses its place in auto mode, because what was known about it described the old text.
 
 ### Risk
 
@@ -86,11 +109,11 @@ It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugi
 | R1 | Wrote inside the work tree, in ways git can undo |
 | R2 | Anything else: the network, deletions, other folders, your own scripts, whatever is unknown |
 
-The worst action of all runs sets the class. Only R0 commands may be started by Claude itself. A command asks for permission just as the typed request would: only reading is ever pre-approved.
+The class follows a list of what is known to be harmless, so a command can be R2 only because nobody has vouched for it. The worst action of all runs sets it, and a later run that does worse raises it. Only R0 commands may be started by Claude itself. A command asks for permission just as the typed request would: only reading is ever pre-approved.
 
 ### Settings
 
-In `/config`: days to keep prompts, predictions and their least probability, the tie-breaker, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
+In `/config`: days to keep prompts, predictions and their least probability, the tie-breaker, the countdown's length and what auto mode asks of a command, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
 
 ## Privacy
 

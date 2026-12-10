@@ -37,3 +37,14 @@ With *Predictions* set to `show`, and a habit of two requests that follow each o
 - [ ] A new draft is announced once.
 - [ ] *Snooze*, *Retire* and *Restore* do what they say; after `/reload-plugins` a retired command is gone from the typeahead.
 - [ ] With *Let the model break a tie* on, a tie ends in a suggestion that says so, and `/cost` shows what it cost.
+
+## 0.6.0
+
+Driven once through a pseudo-terminal on 2026-12-10, with Claude Code 2.1.332: the countdown, cancelling by typing, the run at its end, and that its Bash call still asks. To see for yourself:
+
+- [ ] Arming asks its question, and the panel says what a command still lacks.
+- [ ] The countdown can be read and cancelled in time, from the terminal, the desktop app and a phone.
+- [ ] *Run now*, *Cancel*, Escape and interrupting the run do what you expect, and the notes say what happened.
+- [ ] `/selfautomate auto off` works in the middle of a turn and during a countdown.
+- [ ] Switching to bypassed permissions during a countdown stops the run.
+- [ ] A week with one armed command: nothing ran that you did not want.
