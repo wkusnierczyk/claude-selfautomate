@@ -14,7 +14,7 @@ Detecting repeats and drafting skills from them already exists in several tools.
 | 0.4.0 | 3. Shadow mode | Predicts and logs, shows nothing | built |
 | 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | built |
 | 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | built |
-| 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | next |
+| 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | built |
 
 ## Is it worth it for you?
 
@@ -45,8 +45,11 @@ Then `/selfautomate backfill` once, so that it starts from your past sessions ra
 
 - **Drafts** are requests you repeated at least three times, in two sessions, on two days within 30 days. Unfold one to see the prompts it came from, what the runs did, and the whole file it would become.
   - *Let the model word it* sends that one cluster to a small model, which writes the title, the description and the steps. Without it the draft is made of your prompts alone.
+  - *Try it out* runs a worded draft once, in a throwaway work tree with the arguments of a past run, and compares what it did with what the past runs did. A draft that did something else cannot be accepted until it is worded again. It costs a model run, and a draft of class R2 is never tried.
   - *Accept* puts it into your library. *Accept for this repository* writes it to `.claude/skills` and leaves the commit to you.
 - **Library** holds the commands you accepted. The first time, *Install the library* registers it with Claude Code. After that, `/reload-plugins` loads what you add.
+
+- **Upkeep.** The panel marks a command unused for a month, and over 25 commands those that save you least. It shows pairs worded alike that may be one intent, to merge with one button. An instruction you keep giving ("always use uv") it offers to copy for your CLAUDE.md, where it belongs. Nothing is retired, merged or written without you.
 
 `/selfautomate status` prints the same as text, and `/selfautomate replay` runs the replay.
 
@@ -113,11 +116,11 @@ The class follows a list of what is known to be harmless, so a command can be R2
 
 ### Settings
 
-In `/config`: days to keep prompts, predictions and their least probability, the tie-breaker, the countdown's length and what auto mode asks of a command, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
+In `/config`: days to keep prompts, the number of commands to keep, predictions and their least probability, the tie-breaker, the countdown's length and what auto mode asks of a command, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
 
 ## Privacy
 
-- Everything runs on your machine, with two exceptions, both through your own Claude Code login. *Let the model word it* sends one cluster's prompts, action names and corrections. The tie-breaker, if you turn it on, sends two commands' names and summaries with the conversation you are in.
+- Everything runs on your machine, with three exceptions, all through your own Claude Code login. *Try it out* is a run of Claude like any other. *Let the model word it* sends one cluster's prompts, action names and corrections. The tie-breaker, if you turn it on, sends two commands' names and summaries with the conversation you are in.
 - Of each turn it keeps your prompt, the *names* of the actions that followed (`git commit`, `Edit`, `pytest`), the kinds of files written (`src/**/*.py`), the repository and the branch. Never tool output, file contents or Claude's replies.
 - It is kept in `~/.claude/selfautomate/`, readable by you only, for 90 days. Counts and the commands you accepted stay. Deleting the folder forgets everything. Uninstalling the plugin does not delete it.
 - Secrets are masked before anything is written. Masking knows the shapes of common keys and tokens, and values after words such as `password`. It cannot recognise a secret that looks like an ordinary word.
