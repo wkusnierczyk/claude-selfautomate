@@ -8,10 +8,10 @@ export const ROW = {
 }
 export const DRAFT = { ...ROW, cluster: 7, source: 'template', verified: null, text: '---\ndescription: "x"\n---\n' }
 export const COMMAND = {
-  ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
+  ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', advice: '', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
   invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, highest: 2, snoozed_until: 0, armed: false, record: [4, 3], lacks: ['6 more predictions'], cues: ['list', 'pull'],
 }
-export const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true, tie: null, notices: [], auto: { on: false, here: false } }
+export const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, overlaps: [], rules: [], macros: [], registered: true, tie: null, notices: [], auto: { on: false, here: false } }
 export const FULL = { ...EMPTY, drafts: [DRAFT], library: [COMMAND], retired: [{ ...COMMAND, id: 4, name: 'old-one' }] }
 
 export const PANE = {

@@ -16,6 +16,7 @@ ALPHA = 0.6           # weight of the wording; the rest is the actions'
 JOIN = 0.62           # least combined similarity to join a cluster
 TEXT_FLOOR = 0.5      # and least similarity of each signal alone
 TRACE_FLOOR = 0.2
+SAME_WORDING = 0.8    # likeness of the wording that is enough by itself in a cluster the person has merged
 MIN_SUPPORT, MIN_SESSIONS, MIN_DAYS, WINDOW_DAYS = 3, 2, 2, 30
 MEMBERS = 30          # the most recent members a cluster's centre is made of
 DAY = 86400
@@ -131,8 +132,9 @@ class Miner:
         for cluster, text in self.score_wording(normal_text, {r["cluster_id"] for r in rows}):
             if text < TEXT_FLOOR:
                 continue
-            row = self.store.one("SELECT trace_json FROM clusters WHERE id=?", cluster)
-            actions = action_similarity(sig, json.loads(row["trace_json"]))
+            row = self.store.one("SELECT trace_json, by_wording FROM clusters WHERE id=?", cluster)
+            # Where the person said that two clusters are one intent, the actions no longer tell them apart.
+            actions = 1.0 if row["by_wording"] and text >= SAME_WORDING else action_similarity(sig, json.loads(row["trace_json"]))
             score = ALPHA * text + (1 - ALPHA) * actions
             if actions >= TRACE_FLOOR and score >= JOIN and (best is None or score > best[1]):
                 best = (cluster, score)

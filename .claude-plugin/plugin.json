@@ -92,6 +92,14 @@
       "default": 8,
       "min": 3,
       "max": 60
+    },
+    "library_cap": {
+      "type": "number",
+      "title": "Commands to keep at most",
+      "description": "Over this number the panel proposes the commands that save you least for retiring. Many commands with like descriptions make Claude pick the wrong one.",
+      "default": 25,
+      "min": 5,
+      "max": 200
     }
   },
   "types": "./types/index.d.ts"

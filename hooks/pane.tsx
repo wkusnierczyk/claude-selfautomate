@@ -1,6 +1,6 @@
 import type { EngineInterface, PluginOptions } from 'claude-code'
 
-import type { Command, Draft, Verified } from '../types'
+import type { Command, Draft, Side, Snapshot, Verified } from '../types'
 import { act, busy, core, fold, refresh, repository, view } from './core'
 
 export const PANE = 'selfautomate'
@@ -105,11 +105,12 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
       <Box flexDirection="column" key={key}>
         <Button key={`fold:${key}`} plain onPress={() => fold($, key)}>
           {open === key ? '▾ ' : '▸ '}
-          {c.name} <Text dimColor>{c.scope} · v{c.version} · {c.risk} · {LEVELS[c.level]}</Text>
+          {c.name} <Text dimColor>{c.scope} · v{c.version} · {c.risk} · {LEVELS[c.level]}{c.advice === '' ? '' : ' · retire?'}</Text>
         </Button>
         {open === key && (
           <Box flexDirection="column" paddingLeft={2}>
             {details(c)}
+            {c.advice !== '' && <Text color="warning">Retire it? It is {c.advice}.</Text>}
             {field('Auto mode', `${LEVELS[c.level]}; at most ${LEVELS[c.cap]} for ${c.risk}`)}
             {field('Track record here', c.record[0] === 0 ? 'none yet' : `${c.record[1]} of ${c.record[0]} predictions right`)}
             {c.cap > 2 && c.lacks.length > 0 && field('To run by itself it lacks', c.lacks.join('; '))}
@@ -173,6 +174,51 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
     </Box>
   )
 
+  const label = ([kind, id]: Side) =>
+    kind === 'draft' ? `draft ${s?.drafts.find(d => d.cluster === id)?.name ?? id}` : (s?.library.find(c => c.id === id)?.name ?? `command ${id}`)
+
+  const pair = ({ a, b, likeness }: Snapshot['overlaps'][number]) => {
+    // A draft goes into the other one. Of two commands the second goes into the first.
+    const [source, target] = a[0] === 'draft' ? [a, b] : [b, a]
+    const key = `${source.join(':')}:${target.join(':')}`
+
+    return (
+      <Box key={`pair:${key}`} columnGap={1} flexWrap="wrap">
+        <Text>
+          {label(source)} and {label(target)} <Text dimColor>are worded {Math.round(likeness * 100)} % alike</Text>
+        </Text>
+        {!isBusy && (
+          <Button
+            key={`merge:${key}`}
+            label={`Merge into ${label(target)}`}
+            onPress={() => act($, options, ['merge', source.join(':'), target.join(':')], () => `Merged into ${label(target)}. It starts at the lower level, with the higher risk.`)}
+          />
+        )}
+      </Box>
+    )
+  }
+
+  const rule = (r: Snapshot['rules'][number]) => (
+    <Box key={`rule:${r.cluster}`} columnGap={1} flexWrap="wrap">
+      <Text>
+        “{r.text}” <Text dimColor>{r.runs} times in {r.sessions} sessions</Text>
+      </Text>
+      {!isBusy && <Button key={`copy:${r.cluster}`} label="Copy for CLAUDE.md" onPress={() => copy($, e, `- ${r.text}`)} />}
+      {!isBusy && (
+        <Button key={`no-rule:${r.cluster}`} label="Dismiss" onPress={() => act($, options, ['dismiss', String(r.cluster)], () => 'It will not be proposed again.')} />
+      )}
+    </Box>
+  )
+
+  const macro = (m: Snapshot['macros'][number]) => (
+    <Box key={`macro:${m.first}:${m.second}`} columnGap={1} flexWrap="wrap">
+      <Text>
+        {m.second} follows {m.first} <Text dimColor>{Math.round(m.share * 100)} % of the time, {m.times} times</Text>
+      </Text>
+      {!isBusy && <Button key={`macro:${m.first}:${m.second}`} label="Ask for one command" onPress={() => combine($, s, m)} />}
+    </Box>
+  )
+
   const group = (title: string, rows: unknown[]) =>
     rows.length === 0 ? null : (
       <Box flexDirection="column" marginTop={1}>
@@ -223,6 +269,9 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
       )))}
       {group('Library', (s?.library ?? []).map(command))}
       {group('Drafts', (s?.drafts ?? []).map(draft))}
+      {group('One intent?', (s?.overlaps ?? []).map(pair))}
+      {group('Better as a rule', (s?.rules ?? []).map(rule))}
+      {group('Often together', (s?.macros ?? []).map(macro))}
       {group('Retired', (s?.retired ?? []).map(retired))}
     </Box>
   )
@@ -297,6 +346,20 @@ async function arm($: EngineInterface, options: PluginOptions, c: Command, level
   if (answer === YES) {
     const repo = await repository($)
     await act($, options, ['arm', String(c.id), String(level), '--repo', repo], () => `${c.name} may now run by itself, ${how}.`)
+  }
+}
+
+async function copy($: EngineInterface, e: any, text: string): Promise<void> {
+  const { isCopied } = await $.ui.copy({ text, surface: e.surface })
+  $.ui.toast(isCopied ? 'Copied. Add it where it should hold: the project or your own CLAUDE.md.' : text)
+}
+
+/** Starts a request to Claude for a command of two, for the person to read and send. */
+async function combine($: EngineInterface, s: Snapshot | null, m: Snapshot['macros'][number]): Promise<void> {
+  const [first, second] = [m.first, m.second].map(name => s?.library.find(c => c.name === name)?.path ?? name)
+
+  if ((await $.prompt.read()).text === '') {
+    await $.prompt.fill({ text: `Write one skill that does what ${first} says and then what ${second} says. `, mode: 'append' })
   }
 }
 

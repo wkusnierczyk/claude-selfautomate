@@ -412,11 +412,11 @@ def _move(store, command_id, status, to, verb, config):
     if new.exists():
         raise Refused(f"There is another {command['name']} at {new}.")
     with store.write():
-        new.parent.mkdir(exist_ok=True)
+        new.parent.mkdir(parents=True, exist_ok=True)
         _git(where, "mv", "--", str(old.relative_to(where)), str(new.relative_to(where)))
         _git(where, "commit", "-q", "-m", f"{verb} {command['name']}", "--", str(old.relative_to(where)), str(new.relative_to(where)))
         store.run("UPDATE commands SET status=?, path=?, level=?, opted_in=0 WHERE id=?", to, str(new / "SKILL.md"), L1, command_id)
-        set_record(store, command_id, snoozed_until=0)
+        set_record(store, command_id, snoozed_until=0, **({"restored": time.time()} if to == ACTIVE else {}))
     return get(store, command_id)
 
 
@@ -482,7 +482,7 @@ def _register(store, _):
 
 def dismiss(store, cluster_id):
     with store.write():
-        if not store.run("UPDATE clusters SET status='dismissed' WHERE id=? AND status='candidate'", cluster_id).rowcount:
+        if not store.run("UPDATE clusters SET status='dismissed' WHERE id=? AND status IN ('candidate','open')", cluster_id).rowcount:
             raise Refused(f"There is no draft {cluster_id}.")
         store.run("DELETE FROM drafts WHERE cluster_id=?", cluster_id)
     return {"dismissed": cluster_id}
