@@ -139,6 +139,12 @@ class RiskFollowsRunsTest(History):
             self.turn("update the changelog", [{"t": "Edit", "r": "R1"}], session=f"w{n}")
             self.assertEqual(self.risk()[0], "R2")
 
+    def test_a_run_cut_short_proves_nothing(self):
+        self.edit(lambda text: text + "\nLook at the log, then push.\n")
+        for _ in range(5):
+            self.turn(command="selfautomate-library:update-changelog", trace=[{"t": "git log", "r": "R0"}], corrected=True)
+            self.assertEqual(self.risk()[0], "R2")
+
     def test_an_edit_that_can_act_unseen_is_never_proven(self):
         for change in (lambda t: t + "\n!`git push`\n", lambda t: t + "\n```!\ngit push\n```\n", lambda t: t.replace("---\n", "---\ncontext: fork\n", 1),
                        lambda t: t.replace("---\n", "---\nhooks: {}\n", 1), lambda t: t.replace("---\n", '---\nallowed-tools: ["Bash"]\n', 1),

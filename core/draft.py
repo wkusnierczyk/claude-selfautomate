@@ -46,7 +46,7 @@ def inert(text, limit, names=()):
 
 # What Claude Code acts on in a skill's body before the model reads it, looked for in the finished file: whatever
 # `inert` may have missed, or two harmless pieces may have made together, stops the draft here.
-_LIVE = re.compile(r"!\s*(\$\w+\s*)*`|^[ \t]*(`{3,}|~{3,})[^\n]*!|(^|[\s(\[\"'`])@[\w./~\"-]|(?<!\\)\$(\d|ARGUMENTS|\{)", re.M)
+_LIVE = re.compile(r"![ \t]*(\$\w+[ \t]*)*`|^[ \t]*(`{3,}|~{3,})[^\n]*!|(^|[\s(\[\"'`])@[\w./~\"-]|(?<!\\)\$(\d|ARGUMENTS|\{)", re.M)
 
 
 class Live(ValueError):
@@ -223,7 +223,11 @@ def add_arguments(sub):
 def _run(args):
     from core.store import Store
     with Store() as store:
-        draft, failed = make(store, args.cluster, use_model=not args.no_model)
+        try:
+            draft, failed = make(store, args.cluster, use_model=not args.no_model)
+        except Live as e:
+            print(json.dumps({"ok": False, "error": f"No draft was made: {e}."}))
+            return 1
     if not draft:
         print(f"There is no cluster {args.cluster} with runs to draft from.")
         return 1

@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from core.normalise import is_filler, mask, normalise, words
@@ -51,6 +52,17 @@ class MaskTest(unittest.TestCase):
             with self.subTest(text):
                 normal = normalise(text)
                 self.assertNotIn(secret, normal.masked + normal.text + repr(normal.slots))
+
+    def test_its_time_grows_with_the_text_and_no_faster(self):
+        for text in ("a-" * 4000, "--" + "a-" * 4000, "1234-5678-" * 1000, "key " * 3000, "curl " * 3000, "pass" * 4000, "a=" * 5000, "is " * 4000, "token " * 3000,
+                     "mysql -" * 2000, "_key" * 4000, "http://" * 2000, "-----BEGIN PRIVATE KEY" * 500):
+            start = time.perf_counter()
+            normalise(text)
+            self.assertLess(time.perf_counter() - start, 0.5, text[:20])
+
+    def test_a_value_is_found_behind_another_name(self):
+        for text in ("x=password=hunter22", "a: b: token: hunter22", "x password=hunter22,token=hunter22", "key=value password is hunter22"):
+            self.assertNotIn("hunter22", mask(text), text)
 
     def test_ordinary_text_is_left_alone(self):
         for text in ["update the password page", "the token count is high", "the token is expired", "add a primary key to the table", "press any key to go on",

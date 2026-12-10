@@ -49,33 +49,50 @@ def worst(*risks):
 
 
 class _Place:
-    """Where relative paths point while a command line runs."""
+    """Where relative paths point while a command line runs.
+
+    Every folder the shell could be in is kept: a `cd` may fail, be skipped, or end with its subshell. What is said of a
+    path has to hold from each of them.
+    """
 
     def __init__(self, cwd, root):
         self.root = os.path.realpath(root) if root else ""
-        self.here = os.path.realpath(cwd) if cwd else ""
-        self.moved = False
+        self.places = {os.path.realpath(cwd)} if cwd else set()
 
     def cd(self, argv, dynamic):
         target = argv[1:]
-        if dynamic or len(target) != 1 or target[0].startswith(("~", "-")) or not self.here:
-            self.here = ""
+        if dynamic or len(target) != 1 or target[0].startswith(("~", "-")) or len(self.places) > 20:
+            self.places = set()  # anywhere
         else:
-            self.here = os.path.realpath(os.path.join(self.here, target[0]))
-        self.moved = True
+            self.places |= {os.path.realpath(os.path.join(p, target[0])) for p in self.places}
+
+    def inside(self, folder):
+        """The same, seen from a folder below."""
+        there = _Place("", self.root)
+        there.places = {os.path.realpath(os.path.join(p, folder)) for p in self.places}
+        return there
 
     def holds(self, path):
         """Whether a path certainly lies in the work tree, and outside what steers git and Claude Code."""
-        if not path or not self.root or not self.here or path.startswith("~") or re.search(r"[$*?\[\n]", path):
+        if not path or not self.root or not self.places or path.startswith("~") or re.search(r"[$*?\[\n\0]", path):
             return False
-        # A subshell's `cd` ends with it, which the parser does not tell: going up from there is anyone's guess.
-        if self.moved and ".." in path.split("/"):
+        for place in self.places:
+            for full in (os.path.normpath(os.path.join(place, path)), os.path.realpath(os.path.join(place, path))):
+                if full != self.root and not full.startswith(self.root + os.sep):
+                    return False
+                if _GUARDED.intersection(part.casefold() for part in os.path.relpath(full, self.root).split(os.sep)):
+                    return False
+        return True
+
+    def is_own_repository(self):
+        """Whether git here means the work tree's repository, and not one that lies inside it with settings of its own."""
+        if not self.holds("."):
             return False
-        for full in (os.path.normpath(os.path.join(self.here, path)), os.path.realpath(os.path.join(self.here, path))):
-            if full != self.root and not full.startswith(self.root + os.sep):
-                return False
-            if _GUARDED.intersection(part.casefold() for part in os.path.relpath(full, self.root).split(os.sep)):
-                return False
+        for place in self.places:
+            while place != self.root:
+                if os.path.lexists(os.path.join(place, ".git")) or all(os.path.lexists(os.path.join(place, f)) for f in ("HEAD", "objects")):
+                    return False
+                place = os.path.dirname(place)
         return True
 
 
@@ -88,7 +105,7 @@ def classify(tool, tool_input, cwd, root):
             return [("?", R2)]
         place, out = _Place(cwd, root), []
         for s in simple:
-            out.append((shell.template(s.argv) or VARIABLE, worst(_command(s, place), *(_write(t, s.dynamic, place) for t in s.writes))))
+            out.append((shell.template(s.argv) or VARIABLE, worst(_command(s, place), *(_write(t, s.dynamic, place) for t in s.writes if "\0" not in t))))
         return out
     if tool == "Skill":
         # Loading a skill only puts its text before the model. What it then does follows in the same trace and is judged
@@ -99,7 +116,10 @@ def classify(tool, tool_input, cwd, root):
         return [(tool, R0)]
     if tool in _WRITE_TOOLS:
         path = tool_input.get(_WRITE_TOOLS[tool])
-        return [(tool, R1 if isinstance(path, str) and _Place(cwd, root).holds(path) else R2)]
+        try:
+            return [(tool, R1 if isinstance(path, str) and _Place(cwd, root).holds(path) else R2)]
+        except ValueError:
+            return [(tool, R2)]
     return [(tool, R2)]
 
 
@@ -110,6 +130,14 @@ def _write(target, dynamic, place):
 
 
 def _command(simple, place):
+    """The class of a simple command; R2 where a path cannot even be looked at."""
+    try:
+        return _judge(simple, place)
+    except ValueError:
+        return R2
+
+
+def _judge(simple, place):
     """The class of a simple command: past harmless assignments and wrappers to the program, and its own rule."""
     argv, dynamic = list(simple.argv), simple.dynamic
     while argv:
@@ -135,7 +163,8 @@ def _command(simple, place):
         program = shell.name_of(program)
     inner = _unwrapped(program, args)
     if inner is not None:
-        return _command(simple._replace(argv=inner), place) if inner else R2
+        # A `cd` in a program of its own leads nowhere.
+        return _judge(simple._replace(argv=inner), place) if inner and inner[0] != "cd" else R2
     if program == "cd":
         place.cd(argv, dynamic)
         return R0
@@ -144,6 +173,8 @@ def _command(simple, place):
     rule = _RULES.get(program)
     if rule is None:
         return R2
+    if dynamic >= GLOB and any(a[:1] in ("*", "?", "[") for a in (args[:args.index("--")] if "--" in args else args)) and program != "[":
+        return R2  # a file can be named like an option, and the repository names its files
     return rule(args, dynamic, place)
 
 
@@ -185,7 +216,7 @@ def _stays(args, place):
 def _reader(allowed, operands=None):
     """A program that reads when given only these options, and at most so many other words."""
     def rule(args, dynamic, place):
-        others = [a for a in args if not a.startswith("-")]
+        others = [a for a in args if a == "-" or not a.startswith("-")]
         return R0 if dynamic <= GLOB and _options_ok(args, allowed) and (operands is None or len(others) <= operands and dynamic == KNOWN) else R2
     return rule
 
@@ -302,7 +333,9 @@ def _copy(args, dynamic, place):
     files = [a for a in args if a not in ("-p", "-v", "-n")]
     if dynamic != KNOWN or len(files) < 2 or any(a.startswith("-") for a in files):
         return R2
-    return R1 if all("." in os.path.basename(f)[1:] for f in files[:-1]) and place.holds(files[-1]) else R2
+    # Into a folder it lands under its own name, which may be one that steers something, or a link to elsewhere.
+    lands = [files[-1], *(os.path.join(files[-1], os.path.basename(f)) for f in files[:-1])]
+    return R1 if all("." in os.path.basename(f)[1:] for f in files[:-1]) and all(map(place.holds, lands)) else R2
 
 
 def _move(args, dynamic, place):
@@ -312,6 +345,8 @@ def _move(args, dynamic, place):
 
 def _test(args, dynamic, place):
     # Not the comparisons of numbers, nor -v: a shell works those out as arithmetic, and runs a command in a subscript.
+    if dynamic > QUOTED:
+        return R2  # an expansion that splits can bring its own -v
     return R0 if all(re.fullmatch(r"-([nzfdesrwxLh]|nt|ot)|={1,2}|!=?|\]|[\w./:][\w./:-]*|\$\w+|\$\(\)|", a) for a in args) else R2
 
 
@@ -353,11 +388,10 @@ _GIT_WRITES = {
 
 
 def _git(args, dynamic, place):
-    args, elsewhere = list(args), False
+    args = list(args)
     while args and args[0].startswith("-"):
         if args[0] == "-C" and len(args) > 1:
-            elsewhere = elsewhere or not place.holds(args[1])
-            args = args[2:]
+            place, args = place.inside(args[1]), args[2:]
         elif args[0] in ("--no-pager", "-P", "--no-optional-locks"):
             args = args[1:]
         else:
@@ -371,7 +405,7 @@ def _git(args, dynamic, place):
     def only(allowed):
         return all(re.fullmatch(allowed, o) for o in options)
 
-    if elsewhere or not place.holds("."):
+    if not place.is_own_repository():
         return R2  # another repository's settings can name programs for git to run, even to show a difference
     if verb in _GIT_READS:
         ok = all(_GIT_READ_LONG.fullmatch(o) if o.startswith("--") else re.fullmatch(_GIT_READS[verb], o) for o in options)
@@ -411,6 +445,7 @@ def _git(args, dynamic, place):
         return R1 if verb not in ("fetch", "pull") or all(re.fullmatch(r"[\w./-]+", o) and not o.startswith((".", "/")) for o in others) else R2
     local = (
         verb == "mv" and not options and len(words) > 1 and all(map(place.holds, words))
+        and all(place.holds(os.path.join(words[-1], os.path.basename(w))) for w in words[:-1])
         or verb == "branch" and len(words) in (1, 2) and not options
         or verb == "tag" and len(words) == 1 and not options
         or verb == "stash" and (args == [] or words[:1] in (["push"], ["pop"], ["apply"]) and len(words) == 1 and only(r"-u|--include-untracked|-q|--quiet"))

@@ -220,6 +220,23 @@ for (const [name, verdict, ran] of [['would ask', 'ask', 1], ['would refuse', 'd
   })
 }
 
+test('text that comes into the box during the last verdict holds the run back', async ($, on) => {
+  const answers: any = { snapshot: guess('immediate'), confirm: OK }
+  const asked = engine(on, answers)
+  let verdicts = 0
+  answers.onVerdict = () => {
+    verdicts += 1
+
+    if (asked.core.some((args: string[]) => args[0] === 'confirm')) {
+      answers.box = 'wait'
+    }
+  }
+  await turn($, asked)
+  expect(verdicts).toBeGreaterThan(1)
+  expect(asked.ran).toEqual([])
+  expect(of(asked, 'reject')).toEqual([['reject', '11', 'cancelled']])
+})
+
 test('permissions bypassed during the countdown stop the run at its end', async ($, on) => {
   const answers: any = { snapshot: guess('countdown'), confirm: OK }
   const asked = engine(on, answers)

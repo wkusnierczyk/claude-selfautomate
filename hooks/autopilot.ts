@@ -84,13 +84,17 @@ async function run($: EngineInterface, since: string, prediction: Prediction): P
   }
 
   // The check took a moment. Whatever the person did in it comes first, and counts as a no like any key before it.
-  if (wasTouched || !(await isBoxEmpty($))) {
+  // The box is read last, and nothing is waited for between the answer and the run: `touched` notes what comes meanwhile.
+  const isStillGuarded = await isGuarded($)
+  const isEmpty = await isBoxEmpty($)
+
+  if (wasTouched || !isEmpty) {
     await reject($, prediction.id, 'cancelled')
 
     return
   }
 
-  if (isLate(since) || !(await isGuarded($))) {
+  if (isLate(since) || !isStillGuarded) {
     return
   }
 
