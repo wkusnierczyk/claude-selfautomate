@@ -66,7 +66,7 @@ def ensure(where):
     about = "Commands made from your own repeated requests, kept by selfautomate."
     _write(where / ".claude-plugin" / "plugin.json", json.dumps({"name": PLUGIN, "description": about}, indent=2) + "\n")
     _write(where / ".claude-plugin" / "marketplace.json", json.dumps(
-        {"name": PLUGIN, "owner": {"name": "you"}, "plugins": [{"name": PLUGIN, "source": "./", "description": about}]}, indent=2) + "\n")
+        {"name": PLUGIN, "owner": {"name": "you"}, "description": about, "plugins": [{"name": PLUGIN, "source": "./", "description": about}]}, indent=2) + "\n")
     _write(where / "README.md", _README)
     if not (where / ".git").exists():
         _git(where, "init", "-q")
@@ -252,7 +252,13 @@ def add_arguments(sub):
     p.add_argument("command", type=int)
     p.set_defaults(run=_run(lambda store, a: remove(store, a.command)))
     p = sub.add_parser("register", help="install the library as a plugin, once")
-    p.set_defaults(run=_run(lambda store, a: {"library": str(register())}))
+    p.set_defaults(run=_run(_register))
+
+
+def _register(store, _):
+    where = register()
+    store.set_meta("registered", True)
+    return {"library": str(where)}
 
 
 def dismiss(store, cluster_id):

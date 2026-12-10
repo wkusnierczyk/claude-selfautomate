@@ -1,0 +1,55 @@
+import type { Register } from 'claude-code'
+
+import { core, refresh } from './core'
+import { backfill, drawPane, PANE } from './pane'
+
+const USAGE = 'Usage: /selfautomate [status | backfill | replay]. Without a word it opens the panel.'
+
+export const register: Register = (on, options) => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'selfautomate',
+      description: 'Commands made from your repeated requests: open the panel',
+      argumentHint: '[status | backfill | replay]',
+    })
+    // Not awaited: the first prompt need not wait for it.
+    void refresh($, options)
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      const { transcriptPath } = await $.session.info()
+      void refresh($, options, transcriptPath)
+    }
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'selfautomate' }, async ($, e) => {
+    const word = e.args.trim()
+
+    if (word === '') {
+      await refresh($, options)
+      await $.ui.open({ id: PANE, title: 'Selfautomate' })
+
+      return { text: 'The panel is open.' }
+    }
+
+    if (word === 'backfill') {
+      return { text: await backfill($, options), isTextDisplayOnly: true }
+    }
+
+    if (word === 'status' || word === 'replay') {
+      // For the person alone: both quote prompts of other sessions, which this conversation has no need of.
+      const { out, error } = await core($, options, [word], 600_000)
+
+      return { text: out.trim() || error, isTextDisplayOnly: true }
+    }
+
+    return { text: USAGE }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, options))
+}

@@ -1,0 +1,129 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, PluginOptions } from 'claude-code'
+
+import type { Snapshot } from '../types'
+
+export const SNAPSHOT = 1
+
+const snapshot = atom({ plugin: 'selfautomate', key: 'snapshot' } as const, null, {
+  shape: `snapshot-${SNAPSHOT}`,
+})
+const unfolded = atom({ plugin: 'selfautomate', key: 'unfolded' } as const, '')
+const note = atom({ plugin: 'selfautomate', key: 'note' } as const, '')
+const isBusy = atom({ plugin: 'selfautomate', key: 'isBusy' } as const, false)
+
+// The state library takes an atom only in the file that declares it, so the other files read and write through these.
+export async function view($: EngineInterface) {
+  return {
+    snapshot: await read($, snapshot),
+    unfolded: await read($, unfolded),
+    note: await read($, note),
+    isBusy: await read($, isBusy),
+  }
+}
+
+export async function fold($: EngineInterface, key: string): Promise<void> {
+  await update($, unfolded, was => (was === key ? '' : key))
+}
+
+/** Holds the panel's buttons back while `work` runs, then shows what it came to. */
+export async function busy($: EngineInterface, work: () => Promise<string>): Promise<string> {
+  await update($, isBusy, () => true)
+  await update($, note, () => '')
+  let said = 'That did not work.'
+
+  try {
+    said = await work()
+  } catch {
+    // Said below.
+  } finally {
+    await update($, note, () => said)
+    await update($, isBusy, () => false)
+  }
+
+  return said
+}
+
+export type Answer = { ok: true; result: any } | { ok: false; error: string }
+
+/** Runs the core with these arguments; its output, or a reason it has none. Never rejects. */
+export async function core(
+  $: EngineInterface,
+  options: PluginOptions,
+  args: string[],
+  timeoutMs = 30_000,
+): Promise<{ out: string; error: string }> {
+  try {
+    const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/core/cli.py`, ...args], {
+      env: { SELFAUTOMATE_CONFIG: JSON.stringify(options ?? {}) },
+      timeoutMs,
+    })
+
+    if (ran.stdout.trim() !== '') {
+      return { out: ran.stdout, error: '' }
+    }
+
+    // A traceback's last line; never the whole, which could quote a prompt.
+    return { out: '', error: ran.stderr.trim().split('\n').pop()?.slice(0, 200) || `exit ${ran.exitCode}` }
+  } catch {
+    return { out: '', error: 'python3 could not be run. selfautomate needs Python 3.9 or newer.' }
+  }
+}
+
+/** Brings the snapshot up to date, after a turn (with its transcript) or an action (without). */
+export async function refresh($: EngineInterface, options: PluginOptions, transcript = ''): Promise<Snapshot | null> {
+  const { out } = await core($, options, transcript === '' ? ['snapshot'] : ['turn', '--transcript', transcript])
+  const found = parse(out)
+
+  if (found !== null) {
+    await update($, snapshot, () => found)
+    $.ui.status(line(found))
+  }
+
+  return found
+}
+
+export function parse(text: string): Snapshot | null {
+  try {
+    const found = JSON.parse(text)
+
+    return found?.version === SNAPSHOT && Array.isArray(found.library) && Array.isArray(found.drafts) ? found : null
+  } catch {
+    return null
+  }
+}
+
+export function line(s: Snapshot): string | undefined {
+  if (s.drafts.length === 0 && s.library.length === 0) {
+    return undefined
+  }
+
+  return `sa: ${s.drafts.length} ${s.drafts.length === 1 ? 'draft' : 'drafts'} · ${s.armed} armed`
+}
+
+/** An action that answers `{ ok, result | error }`: runs it, says what it came to, and redraws. */
+export async function act(
+  $: EngineInterface,
+  options: PluginOptions,
+  args: string[],
+  said: (result: any) => string,
+  timeoutMs?: number,
+): Promise<Answer> {
+  let answer: Answer = { ok: false, error: 'The core gave no answer.' }
+
+  await busy($, async () => {
+    const { out, error } = await core($, options, args, timeoutMs)
+
+    try {
+      const given = JSON.parse(out)
+      answer = given.ok === false ? given : { ok: true, result: given.result ?? given }
+    } catch {
+      answer = { ok: false, error: error || 'The core gave no answer.' }
+    }
+
+    return answer.ok ? said(answer.result) : answer.error
+  })
+  await refresh($, options)
+
+  return answer
+}
