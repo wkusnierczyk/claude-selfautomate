@@ -40,7 +40,37 @@ class Refused(Exception):
 
 
 def folder(config=None):
+    """The library's folder as the settings name it. Where the commands really are, `home` knows."""
     return Path((config or load_config())["library_dir"]).expanduser()
+
+
+def home(store, config=None):
+    """The library's folder: the one its commands are in for as long as it holds any, else the one in the settings.
+
+    A command's file is where it was accepted, and so is the plugin Claude Code loads it from. A changed setting alone
+    moves neither. A folder the person moved to the new place themselves is taken up there.
+    """
+    wanted, kept = folder(config), store.get_meta("library")
+    if not kept or kept == str(wanted) or not store.one("SELECT 1 FROM commands WHERE scope=? AND status IN (?,?)", USER, ACTIVE, RETIRED):
+        return wanted
+    if not Path(kept).exists() and (wanted / ".git").exists() and (wanted / ".claude-plugin" / "plugin.json").exists():
+        with store.write():
+            for row in store.all("SELECT id, path FROM commands WHERE scope=?", USER):
+                if row["path"].startswith(kept + os.sep):
+                    store.run("UPDATE commands SET path=? WHERE id=?", str(wanted) + row["path"][len(kept):], row["id"])
+            store.set_meta("library", str(wanted))
+            notify(store, f"Your library is now in {wanted}. Install it from the panel, then run /reload-plugins.")
+        return wanted
+    if store.get_meta("library_told") != str(wanted):
+        with store.write():
+            store.set_meta("library_told", str(wanted))
+            notify(store, f"Your library stays in {kept}, where its commands are. To have it in {wanted}, move that folder there yourself.")
+    return Path(kept)
+
+
+def is_registered(store, config=None):
+    """Whether the folder the library is in now is the one that was installed in Claude Code."""
+    return store.get_meta("registered") in (True, str(home(store, config)))
 
 
 def _git(where, *args, check=True):
@@ -133,7 +163,7 @@ def accept(store, cluster_id, scope=USER, repo="", name=None, config=None):
             raise Refused(f"/{name} is already a command of Claude Code. Choose another name.")
         skill = Path(repo) / ".claude" / "skills" / name / "SKILL.md"
     elif scope == USER:
-        repo, where = "", folder(config)
+        repo, where = "", home(store, config)
         ensure(where)
         skill = where / "skills" / name / "SKILL.md"
     else:
@@ -150,6 +180,7 @@ def accept(store, cluster_id, scope=USER, repo="", name=None, config=None):
         _write(skill, draft["text"])
         try:
             if scope == USER:
+                store.set_meta("library", str(where))
                 _git(where, "add", "--", str(skill.relative_to(where)))
                 _git(where, "commit", "-q", "-m", f"Add {name}\n\nFrom {draft['evidence']['support']} runs in {draft['evidence']['sessions']} sessions.",
                      "--", str(skill.relative_to(where)))
@@ -203,7 +234,7 @@ def sync(store, config=None):
     The evidence, and so the risk class, described the text as it was. An edited command may do anything, so it counts
     as R2 until its first runs show otherwise, and loses its opt-in to auto mode and its track record.
     """
-    changed, gone, where = [], [], folder(config)
+    changed, gone, where = [], [], home(store, config)
     for command in active(store):
         path = Path(command["path"])
         try:
@@ -233,7 +264,7 @@ def sync(store, config=None):
 
 def remove(store, command_id, config=None):
     """Takes a command out of the library. Its text stays in the library's history."""
-    command, where = get(store, command_id), folder(config)
+    command, where = get(store, command_id), home(store, config)
     if command["status"] not in (ACTIVE, RETIRED):
         raise Refused(f"{command['name']} is not in the library.")
     sync(store, config)
@@ -402,7 +433,7 @@ def restore(store, command_id, config=None):
 
 def _move(store, command_id, status, to, verb, config):
     sync(store, config)
-    command, where = get(store, command_id), folder(config)
+    command, where = get(store, command_id), home(store, config)
     if command["status"] != status:
         raise Refused(f"{command['name']} is not {status}.")
     if command["scope"] == PROJECT:
@@ -412,17 +443,30 @@ def _move(store, command_id, status, to, verb, config):
     if new.exists():
         raise Refused(f"There is another {command['name']} at {new}.")
     with store.write():
+        made = not new.parent.exists()
         new.parent.mkdir(parents=True, exist_ok=True)
-        _git(where, "mv", "--", str(old.relative_to(where)), str(new.relative_to(where)))
-        _git(where, "commit", "-q", "-m", f"{verb} {command['name']}", "--", str(old.relative_to(where)), str(new.relative_to(where)))
+        try:
+            _git(where, "mv", "--", str(old.relative_to(where)), str(new.relative_to(where)))
+            _git(where, "commit", "-q", "-m", f"{verb} {command['name']}", "--", str(old.relative_to(where)), str(new.relative_to(where)))
+        except Refused:
+            # Nothing of a move that did not happen may stay: an empty folder here would not be a library to `ensure`.
+            if new.exists() and not old.exists():
+                _git(where, "mv", "--", str(new.relative_to(where)), str(old.relative_to(where)), check=False)
+            _git(where, "reset", "-q", check=False)
+            if made:
+                try:
+                    new.parent.rmdir()
+                except OSError:
+                    pass
+            raise
         store.run("UPDATE commands SET status=?, path=?, level=?, opted_in=0 WHERE id=?", to, str(new / "SKILL.md"), L1, command_id)
         set_record(store, command_id, snoozed_until=0, **({"restored": time.time()} if to == ACTIVE else {}))
     return get(store, command_id)
 
 
-def register(config=None, run=subprocess.run):
-    """Installs the library as a plugin of Claude Code, once, through its own command line."""
-    where = folder(config)
+def register(config=None, run=subprocess.run, where=None):
+    """Installs the library as a plugin of Claude Code, once for each folder it is in, through its own command line."""
+    where = where or folder(config)
     ensure(where)
     for step in (["marketplace", "add", str(where)], ["install", f"{PLUGIN}@{PLUGIN}"]):
         try:
@@ -475,8 +519,8 @@ def _arm(store, args):
 
 
 def _register(store, _):
-    where = register()
-    store.set_meta("registered", True)
+    where = register(where=home(store))
+    store.set_meta("registered", str(where))
     return {"library": str(where)}
 
 

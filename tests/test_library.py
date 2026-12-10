@@ -220,6 +220,58 @@ class LibraryTest(unittest.TestCase):
         with self.assertRaises(Refused):
             library.dismiss(self.store, cluster)
 
+    def test_a_changed_folder_setting_does_not_strand_the_commands(self):
+        first = self.accept(self.cluster())
+        self.store.set_meta("registered", str(self.dir / "lib"))
+        self.config = {**self.config, "library_dir": str(self.dir / "elsewhere")}
+        second = self.accept(self.cluster("homepage banner"))
+        self.assertTrue(second["path"].startswith(str(self.dir / "lib") + os.sep))
+        self.assertEqual(library.retire(self.store, first["id"], self.config)["status"], library.RETIRED)
+        self.assertEqual(library.restore(self.store, first["id"], self.config)["status"], library.ACTIVE)
+        library.remove(self.store, first["id"], self.config)
+        self.assertFalse((self.dir / "elsewhere").exists())
+        self.assertTrue(library.is_registered(self.store, self.config))
+        told = library.take_notices(self.store)
+        self.assertEqual(len(told), 1)
+        self.assertRegex(told[0], "stays in .*lib, where its commands are")
+        library.sync(self.store, self.config)
+        self.assertEqual(library.take_notices(self.store), [])
+
+    def test_a_folder_moved_by_hand_is_taken_up_and_installed_anew(self):
+        c = self.accept(self.cluster())
+        self.store.set_meta("registered", str(self.dir / "lib"))
+        (self.dir / "lib").rename(self.dir / "moved")
+        self.config = {**self.config, "library_dir": str(self.dir / "moved")}
+        self.assertEqual(library.sync(self.store, self.config), ([], []))
+        moved = library.get(self.store, c["id"])
+        self.assertEqual((moved["status"], moved["path"]), (library.ACTIVE, str(self.dir / "moved/skills/update-changelog/SKILL.md")))
+        self.assertFalse(library.is_registered(self.store, self.config))
+        self.assertRegex(library.take_notices(self.store)[0], "now in .*moved")
+        self.assertEqual(library.retire(self.store, c["id"], self.config)["status"], library.RETIRED)
+
+    def test_an_empty_library_follows_the_setting(self):
+        c = self.accept(self.cluster())
+        library.remove(self.store, c["id"], self.config)
+        self.config = {**self.config, "library_dir": str(self.dir / "new")}
+        self.assertTrue(self.accept(self.cluster("homepage banner"))["path"].startswith(str(self.dir / "new") + os.sep))
+        self.assertEqual(library.take_notices(self.store), [])
+
+    def test_a_move_that_is_refused_leaves_nothing(self):
+        c = self.accept(self.cluster())
+        real = library._git
+
+        def git(where, *args, **kw):
+            if args[0] == "commit":
+                raise Refused("git commit failed in the library")
+            return real(where, *args, **kw)
+        with mock.patch.object(library, "_git", git), self.assertRaises(Refused):
+            library.retire(self.store, c["id"], self.config)
+        self.assertFalse((self.dir / "lib/retired").exists())
+        self.assertTrue((self.dir / "lib/skills/update-changelog/SKILL.md").exists())
+        self.assertEqual(library.get(self.store, c["id"])["status"], library.ACTIVE)
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=self.dir / "lib", capture_output=True, text=True).stdout, "")
+        self.assertEqual(library.retire(self.store, c["id"], self.config)["status"], library.RETIRED)
+
     def test_register(self):
         calls = []
 
