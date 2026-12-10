@@ -122,6 +122,27 @@ export async function core(
   }
 }
 
+// How many turns of the main conversation have begun. A call that runs a command can fail because the command is not
+// there, or because the person interrupted it: only in the second case has a turn begun since.
+let turns = 0
+
+export function turnBegan(): void {
+  turns += 1
+}
+
+/** Runs a command. False when there was none to run, and true when it ran, to its end or not. */
+export async function runCommand($: EngineInterface, command: string, args = ''): Promise<boolean> {
+  const before = turns
+
+  try {
+    await $.command.run({ command, args })
+
+    return true
+  } catch {
+    return turns !== before
+  }
+}
+
 /** Starts work the session does not wait for, once the hook that asks for it has answered. Its failure is its own. */
 export function soon($: EngineInterface, work: () => Promise<unknown>): void {
   $.clock.after(0, async () => {

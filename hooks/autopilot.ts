@@ -1,7 +1,7 @@
 import type { EngineInterface, PluginOptions, PromptSubmitInput } from 'claude-code'
 
 import type { Command, Prediction, Snapshot } from '../types'
-import { clearPredicted, core, refresh, repository, setCountdown, soon } from './core'
+import { clearPredicted, core, refresh, repository, runCommand, setCountdown, soon, turnBegan } from './core'
 
 /**
  * Runs an armed command, after a countdown or at once, and stops for anything the person does.
@@ -101,10 +101,9 @@ async function run($: EngineInterface, since: string, prediction: Prediction): P
   next = 'auto'
   ran = prediction.id
 
-  try {
-    $.ui.toast(`Running /${answer.result?.name} by itself: ${prediction.p.toFixed(2)}, ${prediction.reason}`)
-    await $.command.run({ command })
-  } catch {
+  $.ui.toast(`Running /${answer.result?.name} by itself: ${prediction.p.toFixed(2)}, ${prediction.reason}`)
+
+  if (!(await runCommand($, command))) {
     next = 'other'
     ran = 0
     $.ui.toast(`/${command} is not loaded, so nothing ran. Run /reload-plugins.`)
@@ -183,6 +182,7 @@ export function dropped(): void {
 export function started($: EngineInterface, id: string, text: string): void {
   turn = id
   isRunning = true
+  turnBegan()
   by = next === 'person' && !isOf(text) ? 'other' : next
   next = 'other'
 
