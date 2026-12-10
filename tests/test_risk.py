@@ -77,6 +77,9 @@ TABLE = {
         git commit -am 'x: y'
         go test ./...
         cd src && touch x
+        cp a.py src
+        cp a.py b.py src/
+        git -C src add -A
     """,
     R2: """
         git push
@@ -134,6 +137,35 @@ TABLE = {
         git branch -f main HEAD~5
         git stash clear
         git push --force
+        cd nope; cd ..; touch PWN
+        cd src && cd .. && touch x
+        (cd src); cd ..; touch PWN
+        (cd src); cd ..; echo x > PWN
+        cd src | cat; cd ..; touch PWN
+        false && cd src; cd ..; touch PWN
+        nice cd src; cd ..; touch PWN
+        nohup cd src
+        cat a.txt | uniq - ../PWN
+        uniq -c - ../PWN
+        cp ../e/.mcp.json .
+        cp ../e/CLAUDE.md .
+        cp ../e/data.txt linked
+        cp a.txt b.txt ../out
+        rg b *
+        git diff *
+        sort *.txt
+        file *
+        find ?x
+        git -C fix status
+        cd fix && git status
+        git -C fix add -A
+        git -C bare log
+        x=/dev/tcp/127.0.0.1/80; cat < $x
+        for f in /dev/tcp/127.0.0.1/80; do cat < $f; done
+        cat < $x
+        [ $(echo '-v a[$(git push)]') ]
+        for f in '-v a[$(git push)]'; do [ $f ]; done
+        [ $x ]
         sed -i 's|a|b|g' a.py
         git rev-parse $(git merge-base a b)
         echo "$((git push); echo hi)"
@@ -354,7 +386,10 @@ class ClassifyTest(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.root = os.path.realpath(os.path.join(d.name, "r"))
-        os.makedirs(os.path.join(self.root, "src"))
+        for folder in ("src", "fix/objects", "bare/.git", "linked", ".git"):
+            os.makedirs(os.path.join(self.root, folder))
+        open(os.path.join(self.root, "fix", "HEAD"), "w").close()
+        os.symlink("/etc/hosts", os.path.join(self.root, "linked", "data.txt"))
 
     def bash(self, command):
         return risk.worst(*(r for _, r in classify("Bash", {"command": command}, self.root, self.root)))
@@ -375,6 +410,19 @@ class ClassifyTest(unittest.TestCase):
                      "cat <<EOF # <<X\nx\nEOF\ngit push\nX", "cat <<'EOF'\nx\nEOF\ngit push", "cat <<-EOF\n\tx\n\tEOF\ngit push"):
             self.assertEqual(self.bash(text), R2, text)
         self.assertEqual(self.bash("cat <<EOF\nx\nEOF \ngit push\nEOF"), R0, "here it is text: the end word has a space after it")
+
+    def test_a_heredoc_loses_nobody(self):
+        for text in ("cat <<EOF\nfoo\\\nEOF\n: '\nEOF\ngit push\n# '", "cat <<-EOF\nfoo\\\n\tEOF\n: '\nEOF\ngit push\n# '",
+                     "cat <<'EOF' \"$(echo a\ngit push\nEOF\ncat <<'X')\"\nX", "cat <<'EOF' $(git push)\nx\nEOF", "cat <<'EOF' | (cat)\nx\nEOF",
+                     "echo \"$(cat <<'EOF'\n)\" ; git push ; : \"\nEOF\n)\"", "echo \"$(cat <<'E'\n'\nE\n)\"; echo '; git push; '"):
+            self.assertEqual(self.bash(text), R2, text)
+        self.assertEqual(self.bash("git commit -m \"$(cat <<'EOF'\nDon't (do it)\nEOF\n)\""), R1)
+        self.assertEqual(self.bash("cat <<'EOF'\nIt's :) fine\\\nEOF\nls"), R0)
+
+    def test_odd_input_is_judged_and_not_raised(self):
+        for text in ("cat a\0b", "touch a\0b", "echo x > a\0b", "git -C a\0b log", "\ud83d", "cp a.b \ud83d", "", " ", "\n", "cd \0; ls"):
+            self.assertIn(self.bash(text), (R0, R1, R2))
+        self.assertEqual(classify("Edit", {"file_path": "a\0b"}, self.root, self.root)[0][1], R2)
 
     def test_tools(self):
         for tool, args, expected in [

@@ -31,6 +31,7 @@ _VARIABLE = re.compile(r"[A-Za-z_]\w*|[?!#@*$0-9-]")
 class _Parser:
     def __init__(self, text):
         self.text, self.at, self.found, self.heredocs = text, 0, [], []
+        self.last = False    # whether the construct being read has to be the last thing on the line
 
     def peek(self, n=1):
         return self.text[self.at:self.at + n]
@@ -39,10 +40,11 @@ class _Parser:
         """Reads commands up to `closer`, `)` or the end of the text."""
         if depth > 20:
             raise _Unparsed("too deep")
+        if self.heredocs:
+            raise _Unparsed("a list inside a heredoc's line")  # whose text comes first is not the same in every shell
         argv, quoted, writes, dynamic = [], [], [], KNOWN
         word, is_quoted, target, after_group = None, False, None, False
         opened = []          # the constructs this list is inside: "if", "loop", "for"
-        waiting = len(self.heredocs)
 
         def end_word():
             nonlocal word, is_quoted, target
@@ -50,8 +52,8 @@ class _Parser:
                 if target is not None:
                     raise _Unparsed("a redirection without a target")
                 return
-            if target is not None and re.match(r"/dev/(tcp|udp)\b", word):
-                raise _Unparsed("a connection")  # bash opens one for such a name
+            if target == "read" and "$" in word:
+                raise _Unparsed("input from a name not known")
             if target == "write":
                 writes.append(word)
             elif target is None:
@@ -104,7 +106,7 @@ class _Parser:
             elif c == "\n":
                 end_command()
                 self.at += 1
-                self.read_heredocs()
+                self.read_heredocs(depth)
             elif c in ";&|":
                 if self.peek(2) in (";;", ";&", ";|", "&|", "&!"):
                     raise _Unparsed(self.peek(2))
@@ -140,7 +142,7 @@ class _Parser:
                 word, self.at = (word or "") + c, self.at + 1
         if opened:
             raise _Unparsed(f"{opened[-1]} without its end")
-        if len(self.heredocs) != waiting:
+        if self.heredocs:
             raise _Unparsed("a heredoc without its text")
 
     def keywords(self, argv, quoted, opened):
@@ -197,8 +199,9 @@ class _Parser:
             return "write"
         return "read" if op in ("<", "<<<") else "write"
 
-    def read_heredocs(self):
+    def read_heredocs(self, depth):
         pending, self.heredocs = self.heredocs, []
+        begin = self.at
         for word, tabs, expands in pending:
             while True:
                 if self.at >= len(self.text):
@@ -209,9 +212,19 @@ class _Parser:
                 if (line.lstrip("\t") if tabs else line) == word:
                     self.at = end  # the newline stays, to end the command the shell ends there
                     break
-                if expands and re.search(r"\$[({\[]|`", line):
-                    raise _Unparsed("a heredoc that runs something")
+                if expands and re.search(r"\$[({\[]|`|\\$", line):
+                    raise _Unparsed("a heredoc that runs something, or joins its lines")
                 self.at = end + 1
+        if pending and depth:
+            # The bash that macOS ships looks for the end of $(…) inside the text as well. A `)` too many ends it there,
+            # and an odd quote runs on into what follows, so then nothing may follow.
+            text, level = self.text[begin:self.at], 0
+            for c in re.sub(r"[^()]", "", text):
+                level += 1 if c == "(" else -1
+                if level < 0:
+                    raise _Unparsed("a heredoc that closes what it is in")
+            if text.count("'") % 2 or text.count('"') % 2 or level:
+                self.last = True
 
     def double_quoted(self, depth):
         out, known = "", KNOWN
@@ -242,6 +255,8 @@ class _Parser:
                 raise _Unparsed("arithmetic")
             self.at += 2
             self.list(")", True, depth + 1)
+            if self.last and self.text[self.at:].strip(" \t\n\"") != "":
+                raise _Unparsed("something after a heredoc with an odd quote")
             return "$()", known
         if after == "{":
             m = re.compile(r"\$\{([A-Za-z_]\w*)\}").match(self.text, self.at)
@@ -263,6 +278,8 @@ class _Parser:
 
 def parse(command):
     """The simple commands of a command line, in order; None when it cannot be followed with certainty."""
+    if re.search(r"/dev/(tcp|udp)\b", command):
+        return None  # bash opens a connection for such a name, however it gets to a redirection
     parser = _Parser(command)
     try:
         parser.list("", False)

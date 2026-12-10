@@ -23,15 +23,35 @@ _TOKENS = re.compile("|".join([
 
 # `name: value`, where the name says the value is secret. Only the value is masked.
 _VALUE = r"""(?:"[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"',;]{4,})"""
-_TELLING = r"""(?:[A-Za-z0-9]*pass(?:word|wd|phrase|code)?|pwd|secret|token|api[_-]?key|apikey|credentials?|auth|(?:[A-Za-z0-9]+[_-])+key)"""
-_ASSIGNED = re.compile(
-    r"""((?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*""" + _TELLING + r"""(?:[_-][A-Za-z0-9]+)*["']?(?:\s*[=:]\s*|\s+is\s+(?=["']|\S*\d)))""" + _VALUE, re.I)
+_AT_VALUE = re.compile(_VALUE)
+_NAMED = re.compile(r"""(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{1,200})["']?(?:\s{0,3}[=:]\s{0,3}|\s{1,3}is\s{1,3}(?=["']|\S{0,200}?\d))""")
+_FLAG = re.compile(r"(?<![A-Za-z0-9_-])--?([A-Za-z][A-Za-z0-9_-]{0,60})(?:=|\s{1,3})")
+
+
+def _is_telling(name, alone=()):
+    """Whether a name says that its value is a secret: `DB_PASSWORD`, `PGPASSWORD`, `OPENAI_KEY`, but not `key` or `monkey`."""
+    parts = [p for p in re.split(r"[_-]+", name.lower()) if p]
+    return any(p.endswith(("password", "passwd", "passphrase", "passcode", "pass")) or p in ("pwd", "secret", "secrets", "token", "apikey", "credential", "credentials", "auth")
+               or p in alone or p == "key" and n for n, p in enumerate(parts))
+
+
+def _mask_named(text, pattern, alone=()):
+    """Masks each value whose name tells. Walks from name to name, so its time grows with the text and no faster."""
+    out, at = [], 0
+    while True:
+        m = pattern.search(text, at)
+        if not m:
+            return "".join(out) + text[at:]
+        value = _AT_VALUE.match(text, m.end()) if _is_telling(m.group(1), alone) else None
+        out.append(text[at:m.end()] + (SECRET if value else ""))
+        at = value.end() if value else m.end()
+
+
 # The same with no sign between them, where the value looks like one: "the password hunter2".
 _BESIDE = re.compile(r"""(\b(?:password|passphrase|passwd|secret|token|api[ _-]?key)\s+)(?=["']?\S*\d)(?=["']?\S*[A-Za-z])""" + _VALUE, re.I)
-_OPTION = re.compile(r"""(--?(?:[a-z]+-)*(?:pass(?:word|phrase)?|token|secret|api-?key|auth|key|otp)[ =])""" + _VALUE, re.I)
 # Programs that take a login or a password right after a short option.
-_LOGIN = re.compile(r"(\b(?:curl|wget|http|https)\b[^\n|;]*?\s(?:-u|--user|-a)[ =]?)" + _VALUE, re.I)
-_SHORT = re.compile(r"(\b(?:mysql|mysqldump|mariadb|mongosh?|psql|redis-cli|sshpass)\b[^\n|;]*?\s-[pa] ?)(?!\d+\b)" + _VALUE, re.I)
+_LOGIN = re.compile(r"(\b(?:curl|wget|http|https)\b[^\n|;]{0,300}?\s(?:-u|--user|-a)[ =]?)" + _VALUE, re.I)
+_SHORT = re.compile(r"(\b(?:mysql|mysqldump|mariadb|mongosh?|psql|redis-cli|sshpass)\b[^\n|;]{0,300}?\s-[pa] ?)(?!\d+\b)" + _VALUE, re.I)
 _BEARER = re.compile(r"(\b(?:bearer|basic|authorization:(?:\s*[a-z]+)?)\s+)([A-Za-z0-9+/._~=-]{12,})", re.I)
 _URL_LOGIN = re.compile(r"(\b[a-z][a-z0-9+.-]*://)([^\s/@:]*:[^\s/@]+)@", re.I)
 _URL_SECRET = re.compile(r"([?&#](?:[\w-]*(?:token|key|secret|sig|signature|password|auth|code)|k)=)([^\s&#]{4,})", re.I)
@@ -55,8 +75,10 @@ def mask(text):
     text = _URL_LOGIN.sub(lambda m: f"{m.group(1)}{SECRET}@", text)
     text = _URL_SECRET.sub(lambda m: m.group(1) + SECRET, text)
     text = _BEARER.sub(lambda m: m.group(1) + SECRET, text)
-    for pattern in (_LOGIN, _SHORT, _OPTION, _ASSIGNED, _BESIDE):
+    for pattern in (_LOGIN, _SHORT):
         text = pattern.sub(lambda m: m.group(1) + SECRET, text)
+    text = _mask_named(_mask_named(text, _FLAG, alone=("key", "otp")), _NAMED)
+    text = _BESIDE.sub(lambda m: m.group(1) + SECRET, text)
     return _BLOB.sub(lambda m: SECRET if _random_looking(m.group(0)) else m.group(0), text)
 
 
@@ -92,7 +114,7 @@ class Normal:
 
 def normalise(prompt, limit=2000):
     """The normal form of a prompt. Only its first `limit` characters count: the rest is usually pasted."""
-    masked = mask(prompt)[:limit]
+    masked = mask(prompt[:4 * limit])[:limit]  # the cut comes far behind what is kept, so it leaves no half a secret there
     slots = []
 
     def replace(m):

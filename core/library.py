@@ -117,7 +117,10 @@ def accept(store, cluster_id, scope=USER, repo="", name=None, config=None):
     """Puts a cluster's draft into the library, or into the repository for the person to review and commit."""
     draft = drafts.stored(store, cluster_id)
     if not draft:
-        draft = drafts.make(store, cluster_id, config, use_model=False)[0]
+        try:
+            draft = drafts.make(store, cluster_id, config, use_model=False)[0]
+        except drafts.Live as e:
+            raise Refused(f"No draft was made: {e}.") from None
     if not draft:
         raise Refused(f"There is no draft {cluster_id}.")
     name = name or draft["name"]
@@ -335,7 +338,9 @@ def review_risk(store, found):
         since = command.get("edited", 0)
         own = [e for e in found if e.ts > since and is_run_of(e.turn, command)]
         seen = own if command.get("unproven") else own + [e for e in found if e.ts > since and e.symbol == command["id"]]
-        runs = [r for r in (json.loads(e.turn["trace_json"]) for e in seen) if r]
+        # A run that was cut off or corrected shows only a part of what the command does.
+        whole = [e for e in seen if not (command.get("unproven") and e.turn["corrected"])]
+        runs = [r for r in (json.loads(e.turn["trace_json"]) for e in whole) if r]
         if not runs:
             continue
         worst, by = risk.of_runs(runs)

@@ -64,6 +64,17 @@ class SnapshotTest(unittest.TestCase):
             store.run("UPDATE commands SET risk='R9'")
             self.assertEqual(snapshot.snapshot(store, self.config)["library"][0]["level"], 0)
 
+    def test_one_draft_that_cannot_be_made_does_not_cost_the_others(self):
+        with Store() as store:
+            self.fill(store)
+            for day in range(3):
+                Miner(store).add(Turn(id=f"w{day}", session=f"s{day}", ts=1.7e9 + day * DAY, kind="request", repo="/r", prompt="`make lint` fails, fix it!",
+                                      trace=[{"t": "Edit", "r": "R1"}]))
+            self.assertEqual(len(snapshot.snapshot(store, self.config)["drafts"]), 2, "an exclamation mark and a backquote lines apart are harmless")
+            real = draft.build
+            with mock.patch.object(draft, "build", lambda found, words=None: real(found, words) if "changelog" in found["samples"][0] else (_ for _ in ()).throw(draft.Live("x"))):
+                self.assertEqual([d["name"] for d in snapshot.snapshot(store, self.config)["drafts"]], ["update-changelog"])
+
     def test_a_kept_draft_is_shown_rather_than_a_new_one(self):
         with Store() as store:
             cluster = self.fill(store)

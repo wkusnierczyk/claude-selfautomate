@@ -120,6 +120,17 @@ def _text(content):
     return text, "tool_result" in kinds, bool(kinds - {"text", "tool_result"})
 
 
+def _clean(value):
+    """The same without what no file name or database takes: a NUL, and half of a character that was cut in two."""
+    if isinstance(value, str):
+        return value.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    if isinstance(value, dict):
+        return {_clean(k): _clean(v) for k, v in value.items()}
+    return value
+
+
 def is_correction(text):
     return bool(_CORRECTION.match(text[:200]))
 
@@ -149,6 +160,8 @@ class Reader:
                     record = json.loads(line)
                 except ValueError:
                     continue
+                if b"\\u" in line:
+                    record = _clean(record)
                 if not isinstance(record, dict) or record.get("isSidechain"):
                     continue
                 message = record.get("message")

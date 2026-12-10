@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import stat
@@ -130,6 +131,23 @@ class StoreTest(unittest.TestCase):
             self.assertEqual({r["name"] for r in again.all("SELECT name FROM sqlite_master WHERE type='table'")}, set(fresh))
             self.assertEqual({r["name"] for r in again.all("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
             self.assertEqual([r["name"] for r in again.all("PRAGMA table_info(predictions)")], columns)
+
+    def test_verdicts_of_the_old_way_do_not_stand(self):
+        store = self.open()
+        turn = Turn(id="t", session="s", ts=0.0, kind="request", prompt="x", trace=[{"t": "gh api", "r": "R0"}, {"t": "Edit", "r": "R1", "e": 1}])
+        with store.write():
+            store.put_turn(turn, normalise("x"), "[]", ["x"])
+            store.run("INSERT INTO commands(name, scope, path, risk, level, opted_in, status, sidecar_json) VALUES('x','user','/x','R0',4,1,'active','{\"a\": 1}')")
+            store.run("INSERT INTO transcripts VALUES('/t', 5, '', 9)")
+        store.run("PRAGMA user_version=4")
+        store.close()
+        with Store(self.path) as again:
+            self.assertEqual(json.loads(again.one("SELECT trace_json FROM turns")[0]), [{"t": "gh api", "r": "R2"}, {"t": "Edit", "r": "R2", "e": 1}])
+            command = again.one("SELECT * FROM commands")
+            record = json.loads(command["sidecar_json"])
+            self.assertEqual((command["risk"], command["opted_in"], record["unproven"], record["a"]), ("R2", 0, True, 1))
+            self.assertGreater(record["edited"], 1.7e9)
+            self.assertEqual(again.one("SELECT COUNT(*) FROM transcripts")[0], 0)
 
     def test_a_newer_store_is_refused(self):
         self.open()

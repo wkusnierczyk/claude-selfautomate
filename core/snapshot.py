@@ -23,7 +23,11 @@ def drafts(store):
         found = draft.evidence(store, row["id"])
         if not kept and not found["turns"]:
             continue
-        d = kept or draft.build(found)
+        try:
+            d = kept or draft.build(found)
+        except draft.Live as e:
+            ingest.log_failure(e)
+            continue  # one draft that cannot be made must not cost the others
         out.append({
             "cluster": row["id"], "name": d["name"], "title": d["title"], "summary": d["summary"], "source": d["source"],
             "why": _why(found, d["samples"]), "params": [p["name"] for p in (d["template"] or {}).get("params", [])],

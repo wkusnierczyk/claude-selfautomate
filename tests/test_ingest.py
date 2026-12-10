@@ -88,6 +88,36 @@ class IngestTest(unittest.TestCase):
                 ingest.ingest(store, p)
             self.assertEqual(store.one("SELECT COUNT(*) FROM clusters WHERE status='candidate'")[0], len(replay(paths)["candidates"]))
 
+    def odd(self):
+        """A session with a NUL and half an emoji in a prompt, a path and a command, and an ordinary turn after them."""
+        t = self.session()
+        t.prompt("look at \ud83d this \0 file")
+        t.tool("Edit", file_path="/work/app/a\0b\ud83d.md")
+        t.bash("cat \ud83d\0")
+        t.prompt("rename the settings module")
+        return t
+
+    def test_odd_characters_stop_nothing(self):
+        self.odd().write(self.path)
+        with Store(":memory:") as store:
+            self.assertEqual(len(ingest.ingest(store, self.path)), 6)
+            self.assertEqual(store.one("SELECT COUNT(*) FROM turns")[0], 6)
+
+    def test_one_bad_transcript_does_not_cost_the_backfill(self):
+        self.session().write(self.path)
+        bad = Path(self.dir, "projects", "p", "bad.jsonl")
+        bad.write_text("x")
+        real, out = ingest.ingest, io.StringIO()
+
+        def failing(store, path, *a, **kw):
+            if str(path).endswith("bad.jsonl"):
+                raise RuntimeError("SECRET")
+            return real(store, path, *a, **kw)
+
+        with mock.patch.object(ingest, "ingest", failing), mock.patch.object(sys, "stdout", out):
+            self.assertEqual(cli.main(["backfill", "--projects", os.path.join(self.dir, "projects")]), 0)
+        self.assertIn("1 transcripts could not be read", out.getvalue())
+
     def test_an_ignored_folder_leaves_nothing(self):
         self.session().write(self.path)
         with Store(":memory:") as store:

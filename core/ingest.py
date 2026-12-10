@@ -27,7 +27,10 @@ def ingest(store, path, config=None, since=0.0):
     for turn in read_turns(path, offset, prev):
         turns.append(turn)
         if turn.ts >= since and not settings.is_ignored(turn.repo, config):
-            miner.add(turn)
+            try:
+                miner.add(turn)
+            except (ValueError, OverflowError) as e:  # UnicodeError among them
+                log_failure(e)  # one turn the store cannot take must not hold up the rest
     if turns:
         offset, prev = turns[-1].offset, turns[-1].prev_command
     with store.write():
@@ -106,13 +109,19 @@ def _capture(args):
 def _backfill(args):
     config = settings.load()
     now = time.time()
+    unreadable = 0
     with Store() as store:
         before = store.one("SELECT COUNT(*) FROM turns")[0]
         # Oldest first, as they happened.
         for path in sorted(transcripts(args.projects), key=os.path.getmtime):
-            ingest(store, path, config, since=now - config["keep_days"] * DAY)
+            try:
+                ingest(store, path, config, since=now - config["keep_days"] * DAY)
+            except Exception as e:  # noqa: BLE001, one transcript must not cost the others
+                log_failure(e)
+                unreadable += 1
         tidy(store, config)
         after = store.one("SELECT COUNT(*) FROM turns")[0]
         found = store.one("SELECT COUNT(*) FROM clusters WHERE status='candidate'")[0]
-    print(f"{after - before} turns added, {after} in the store; {found} repeated requests could become commands.")
+    print(f"{after - before} turns added, {after} in the store; {found} repeated requests could become commands."
+          + (f" {unreadable} transcripts could not be read." if unreadable else ""))
     return 0

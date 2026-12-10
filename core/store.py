@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = 4
+VERSION = 5
 KEEP_TURNS_DAYS = 90
 DAY = 86400
 
@@ -49,6 +49,12 @@ _MIGRATIONS = {
     1: ["CREATE TABLE drafts(cluster_id INTEGER PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, record_json TEXT NOT NULL, created REAL NOT NULL)"],
     2: ["ALTER TABLE predictions ADD COLUMN reason TEXT NOT NULL DEFAULT ''", "CREATE UNIQUE INDEX predictions_turn ON predictions(turn_id)"],
     3: ["ALTER TABLE predictions ADD COLUMN shown REAL NOT NULL DEFAULT 0", "ALTER TABLE predictions ADD COLUMN ran REAL NOT NULL DEFAULT 0"],
+    # Classes are judged anew by an allow-list. What was kept is a verdict of the old way, so none of it stands: every
+    # action counts as R2 until its transcript is read again, and every command until its own next runs.
+    4: ["""UPDATE turns SET trace_json=REPLACE(REPLACE(trace_json, '"r": "R0"', '"r": "R2"'), '"r": "R1"', '"r": "R2"')""",
+        "DELETE FROM transcripts", "DELETE FROM drafts",
+        """UPDATE commands SET risk='R2', opted_in=0, sidecar_json=json_set(sidecar_json, '$.unproven', json('true'),
+           '$.risk_by', 'a verdict of an older version', '$.edited', CAST(strftime('%s','now') AS REAL))"""],
 }
 
 
