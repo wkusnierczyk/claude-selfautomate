@@ -108,6 +108,27 @@ class ConfirmTest(Armed):
         self.refused("needs its parameters")
 
 
+class EndToEndTest(Armed):
+    def test_the_turn_verb_lets_an_armed_command_run_only_when_all_is_well(self):
+        from core import snapshot
+        config = {**self.config, "predictions": "show"}
+        for n in range(12):
+            self.turn("update the changelog", ["Edit"], session=f"h{n}")
+            self.turn("deploy the site", ["wrangler deploy"], session=f"h{n}")
+        self.store.run("UPDATE turns SET trace_json=REPLACE(trace_json, 'R1', 'R0')")
+
+        def action(mode="default", by="person"):
+            self.turn("update the changelog", [{"t": "Edit", "r": "R0"}], session=f"now{self.n}")
+            [p], tie = snapshot._predict(self.store, config, f"now{self.n - 1}", "/r", mode, by)
+            return p["action"], p["command"]
+
+        self.assertEqual(action(), ("immediate", self.deploy))
+        for kw in ({"mode": "bypassPermissions"}, {"mode": ""}, {"by": "auto"}, {"by": "other"}):
+            self.assertEqual(action(**kw)[0], "prefill", kw)
+        auto.turn_off(self.store)
+        self.assertEqual(action()[0], "prefill")
+
+
 class DemotionTest(Armed):
     """Each way of turning a run down ends auto mode for the command."""
 

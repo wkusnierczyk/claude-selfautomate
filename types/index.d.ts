@@ -47,7 +47,7 @@ export type Prediction = {
   reason: string
   layer: 1 | 2
   /** What the policy lets it do at an idle prompt. */
-  action: 'suggest' | 'prefill'
+  action: 'suggest' | 'prefill' | 'countdown' | 'immediate'
 }
 
 export type Snapshot = {
@@ -78,6 +78,8 @@ declare module 'claude-code' {
       isBusy: boolean
       /** The prediction the person waved away, by id: the band leaves it out. */
       waved: number
+      /** The prediction about to run by itself, and the seconds left. */
+      countdown: { prediction: number; left: number } | null
       /** The drafts the band has shown and the person has answered, by cluster. Kept in the store as well. */
       seen: number[]
     }

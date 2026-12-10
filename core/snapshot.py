@@ -91,7 +91,9 @@ def add_arguments(sub):
     p.set_defaults(run=_tie)
     p = sub.add_parser("snapshot", help="print what the mod draws, as JSON")
     p.add_argument("--repo", default="")
-    p.set_defaults(run=lambda args: _print(lambda store, config: snapshot(store, config, args.repo)))
+    p.add_argument("--notices", action="store_true", help="with what the person should hear of, once")
+    p.set_defaults(run=lambda args: _print(lambda store, config: snapshot(
+        store, config, args.repo, notices=library.take_notices(store) if args.notices else ())))
     p = sub.add_parser("status", help="print the library and the drafts")
     p.add_argument("--repo", default="")
     p.set_defaults(run=_status)

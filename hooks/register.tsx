@@ -1,5 +1,6 @@
 import type { Register } from 'claude-code'
 
+import { act, configure, ended, facts, isLate, sawMode, started, submitted, touched } from './autopilot'
 import { drawBand, prefill } from './band'
 import { breakTie, clearPredicted, core, loadSeen, refresh, repository, show, soon } from './core'
 import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
@@ -8,6 +9,8 @@ import { backfill, drawPane, PANE } from './pane'
 const USAGE = 'Usage: /selfautomate [auto on|off|forbid|status | status | stats | backfill | replay]. Without a word it opens the panel.'
 
 export const register: Register = (on, options) => {
+  configure(options)
+
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'selfautomate',
@@ -25,14 +28,36 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // Which turn of the main conversation runs, or last ran: an answer that comes after the next one began is too late.
-  let turn = ''
-  let isRunning = false
+  // The settings hooks' events carry the permission mode, which nothing else tells a mod.
+  on('classic.UserPromptSubmit', ($, e, next) => {
+    sawMode(e.permission_mode)
+
+    return next(e)
+  })
+
+  on('classic.Stop', ($, e, next) => {
+    sawMode(e.permission_mode)
+
+    return next(e)
+  })
+
+  on('prompt.edit', ($, e, next) => {
+    touched($)
+
+    return next(e)
+  })
+
+  on('prompt.change', ($, e, next) => {
+    if (e.text !== '') {
+      touched($)
+    }
+
+    return next(e)
+  })
 
   on('turn.start', ($, e, next) => {
     if (e.agentId === undefined) {
-      turn = e.turnId
-      isRunning = true
+      started($, e.turnId)
       soon($, () => clearPredicted($))
     }
 
@@ -41,20 +66,20 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      isRunning = false
+      ended($, e.isAborted)
       soon($, async () => {
         const { transcriptPath } = await $.session.info()
-        const isLate = () => isRunning || turn !== e.turnId
-        const s = await refresh($, options, transcriptPath)
+        const s = await refresh($, options, transcriptPath, true, facts())
 
-        if (isLate()) {
+        if (isLate(e.turnId)) {
           await clearPredicted($)
         } else if (s !== null) {
           await prefill($, s)
+          await act($, e.turnId, s)
           const settled = await breakTie($, options, s)
 
           // Shown in the band, and there alone: only the local model's own guess may fill the prompt box.
-          if (settled !== null && !isLate()) {
+          if (settled !== null && !isLate(e.turnId)) {
             await show($, settled)
           }
         }
@@ -66,6 +91,7 @@ export const register: Register = (on, options) => {
 
   // A hook that fails here is skipped, and the prompt goes through as typed.
   on('prompt.submit', async ($, e, next) => {
+    submitted($, e)
     const found = isRequest(e) ? await find($, options, e.text) : null
 
     if (found === null) {

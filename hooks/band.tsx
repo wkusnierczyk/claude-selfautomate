@@ -1,7 +1,8 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { bandItems, markSeen, unfold, wave } from './core'
+import { cancel, now } from './autopilot'
+import { bandItems, markSeen, readCountdown, unfold, wave } from './core'
 import { PANE, run } from './pane'
 
 /** The band above the prompt, or null for none: the likeliest command, or one new draft, never more than the two. */
@@ -11,6 +12,8 @@ export async function drawBand($: EngineInterface, e: any) {
   }
 
   const { predicted, draft } = await bandItems($)
+  const counting = await readCountdown($)
+  const isCounting = predicted !== undefined && counting?.prediction === predicted.prediction.id
 
   if (predicted === undefined && draft === undefined) {
     return null
@@ -24,7 +27,17 @@ export async function drawBand($: EngineInterface, e: any) {
 
   return (
     <Box flexDirection="column">
-      {predicted !== undefined && (
+      {predicted !== undefined && isCounting && (
+        <Box key="countdown" columnGap={1} flexWrap="wrap">
+          <Text color="warning">
+            Running /{predicted.command.name} in {counting?.left} s <Text dimColor>· {predicted.prediction.p.toFixed(2)} · {predicted.prediction.reason}</Text>
+          </Text>
+          <Button key="cancel" label="Cancel" variant="primary" onPress={() => cancel($)} />
+          <Button key="run-now" label="Run now" onPress={() => now($, predicted.prediction)} />
+          <Text dimColor>Typing cancels it.</Text>
+        </Box>
+      )}
+      {predicted !== undefined && !isCounting && (
         <Box key="predicted" columnGap={1} flexWrap="wrap">
           <Text>
             /{predicted.command.name} <Text dimColor>· {predicted.prediction.p.toFixed(2)} · {predicted.prediction.reason}</Text>

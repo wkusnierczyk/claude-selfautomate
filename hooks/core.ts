@@ -46,7 +46,16 @@ export async function busy($: EngineInterface, work: () => Promise<string>): Pro
 
 const waved = atom({ plugin: 'selfautomate', key: 'waved' } as const, 0)
 const seen = atom({ plugin: 'selfautomate', key: 'seen' } as const, [])
+const countdown = atom({ plugin: 'selfautomate', key: 'countdown' } as const, null)
 const SEEN = 'seen-drafts'
+
+export async function readCountdown($: EngineInterface) {
+  return read($, countdown)
+}
+
+export async function setCountdown($: EngineInterface, to: { prediction: number; left: number } | null): Promise<void> {
+  await update($, countdown, () => to)
+}
 
 /** What the band shows: at most one prediction and one new draft. */
 export async function bandItems($: EngineInterface): Promise<{ predicted?: { prediction: Prediction; command: Command }; draft?: Draft }> {
@@ -129,10 +138,19 @@ export async function repository($: EngineInterface): Promise<string> {
   return (await $.session.repo())?.root ?? ''
 }
 
-/** Brings the snapshot up to date, after a turn (with its transcript) or an action (without). */
-export async function refresh($: EngineInterface, options: PluginOptions, transcript = ''): Promise<Snapshot | null> {
+/**
+ * Brings the snapshot up to date: after a turn, with its transcript and what the mod knows of it, or after an action.
+ * `withNotices` asks for what the person should hear of; a turn always does.
+ */
+export async function refresh(
+  $: EngineInterface,
+  options: PluginOptions,
+  transcript = '',
+  withNotices = false,
+  facts: string[] = [],
+): Promise<Snapshot | null> {
   const repo = ['--repo', await repository($)]
-  const { out } = await core($, options, transcript === '' ? ['snapshot', ...repo] : ['turn', '--transcript', transcript, ...repo])
+  const { out } = await core($, options, transcript === '' ? ['snapshot', ...repo, ...(withNotices ? ['--notices'] : [])] : ['turn', '--transcript', transcript, ...repo, ...facts])
   const found = parse(out)
 
   if (found !== null) {

@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SHIPPED = [".claude-plugin", "core", "hooks", "skills", "types", "docs", "README.md", "DESIGN.md", "LICENSE"]
-NOT_SHIPPED = [":(exclude)hooks/*.test.ts", ":(exclude)hooks/*.test.tsx"]
+NOT_SHIPPED = [":(exclude)hooks/*.test.ts", ":(exclude)hooks/*.test.tsx", ":(exclude)hooks/testkit.ts"]
 
 
 def version(root=ROOT):
