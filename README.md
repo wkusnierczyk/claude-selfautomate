@@ -102,7 +102,7 @@ What auto mode cannot protect you from: a program that already runs as you can c
 
 ### The library
 
-It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugin of its own, so nothing generated goes into this one. Each change is a commit. Edit a command's file as you like: the change is picked up and committed. An edited command counts as R2 until it has run three times, and loses its place in auto mode, because what was known about it described the old text.
+It is a git repository of its own, `~/.claude/selfautomate-library`, and a plugin of its own, so nothing generated goes into this one. Each change is a commit. The *Library folder* setting says where a new library is made. Once it holds commands it stays where it is: to have it elsewhere, move the folder yourself, set the new place, and install the library again from the panel. Edit a command's file as you like: the change is picked up and committed. An edited command counts as R2 until it has run three times, and loses its place in auto mode, because what was known about it described the old text.
 
 ### Risk
 

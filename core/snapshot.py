@@ -61,7 +61,7 @@ def snapshot(store, config, repo="", predicted=(), tie=None, notices=()):
     for c in active:
         c["advice"] = advice.get(c["id"], "")
     return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
-            "retired": commands(store, library.RETIRED, repo, config), "armed": armed, "registered": bool(store.get_meta("registered")),
+            "retired": commands(store, library.RETIRED, repo, config), "armed": armed, "registered": library.is_registered(store, config),
             "overlaps": upkeep.overlaps(store, found, library.active(store))[:5], "rules": upkeep.rules(store), "macros": upkeep.macros(store),
             "tie": tie, "notices": list(notices),
             "auto": {"on": auto.switch(store)["on"], "here": bool(repo) and repo in auto.switch(store)["repos"]}}
