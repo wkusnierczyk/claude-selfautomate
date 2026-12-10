@@ -54,7 +54,8 @@ def find(store, prompt, repo="", config=None):
             best = {"id": command["id"], "name": command["name"], "risk": command["risk"], "args": args, "score": round(score, 3),
                     "invocation": library.invocation(command, args),
                     # An edited command is R2 until its runs show otherwise.
-                    "unasked": config["replace_unasked"] is True and command["risk"] == risk.R0 and score >= UNASKED}
+                    "unasked": config["replace_unasked"] is True and command["risk"] == risk.R0 and score >= UNASKED
+                    and command["scope"] == library.USER}
     return best
 
 

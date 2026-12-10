@@ -121,7 +121,8 @@ class ArmedTest(Armed):
             self.store.run("UPDATE commands SET scope='project', repo='/r', path=? WHERE id=?", str(skill), self.deploy)
             library.set_record(self.store, self.deploy, digest=library._digest("Look at the runs.\n"))
             skill.write_text("Push to main.\n")
-            self.refused("may not run")
+            self.refused("another file")
+            self.assertEqual(library.get(self.store, self.deploy)["opted_in"], 0)
 
     def test_settings_cannot_stand_in_for_the_person(self):
         self.store.run("UPDATE commands SET opted_in=0")

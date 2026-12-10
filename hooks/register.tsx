@@ -1,6 +1,6 @@
 import type { Register } from 'claude-code'
 
-import { act, configure, ended, facts, isLate, sawMode, started, submitted, touched } from './autopilot'
+import { act, configure, dropped, ended, facts, isLate, sawMode, started, submitted, touched } from './autopilot'
 import { drawBand, prefill } from './band'
 import { breakTie, clearPredicted, core, loadSeen, refresh, repository, show, soon } from './core'
 import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
@@ -57,7 +57,7 @@ export const register: Register = (on, options) => {
 
   on('turn.start', ($, e, next) => {
     if (e.agentId === undefined) {
-      started($, e.turnId)
+      started($, e.turnId, e.text)
       soon($, () => clearPredicted($))
     }
 
@@ -69,7 +69,7 @@ export const register: Register = (on, options) => {
       ended($, e.isAborted)
       soon($, async () => {
         const { transcriptPath } = await $.session.info()
-        const s = await refresh($, options, transcriptPath, true, facts())
+        const s = await refresh($, options, transcriptPath, true, await facts($))
 
         if (isLate(e.turnId)) {
           await clearPredicted($)
@@ -94,16 +94,27 @@ export const register: Register = (on, options) => {
     submitted($, e)
     const found = isRequest(e) ? await find($, options, e.text) : null
 
+    const pass = async () => {
+      const answer = await next(e)
+
+      if (answer.drop !== undefined) {
+        dropped()
+      }
+
+      return answer
+    }
+
     if (found === null) {
-      return next(e)
+      return pass()
     }
 
     if (isUnasked(options, found)) {
       $.ui.toast(`Ran ${found.invocation} for “${e.text.trim().slice(0, 60)}”`)
     } else if (!(await isWanted($, found))) {
-      return next(e)
+      return pass()
     }
 
+    dropped()
     runInPlaceOf($, found.invocation, e.text)
 
     return { drop: `Running ${found.invocation} instead.` }

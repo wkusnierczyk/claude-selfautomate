@@ -83,5 +83,7 @@ export async function prefill($: EngineInterface, s: Snapshot): Promise<void> {
     return
   }
 
-  await $.prompt.fill({ text: command.params.length > 0 ? `${command.invocation} ` : command.invocation })
+  // Added, not put in place: a key pressed since the box was read stays.
+  // The space after it closes the list of commands, which would cover the band, and leaves room for parameters.
+  await $.prompt.fill({ text: `${command.invocation} `, mode: 'append' })
 }

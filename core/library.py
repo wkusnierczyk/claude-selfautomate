@@ -88,6 +88,19 @@ def _digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def is_same_in(command, tree):
+    """Whether the session in this work tree would load the very text that was judged.
+
+    A project command is a file of the repository, and each work tree and branch has its own.
+    """
+    if command["scope"] == USER:
+        return True
+    try:
+        return bool(tree) and _digest((Path(tree) / ".claude" / "skills" / command["name"] / "SKILL.md").read_text(encoding="utf-8")) == command["digest"]
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def invocation(command, args=()):
     """The line that runs a command: `/selfautomate-library:update-changelog 2.4.1`."""
     name = command["name"] if command["scope"] == PROJECT else f"{PLUGIN}:{command['name']}"
@@ -145,6 +158,8 @@ def accept(store, cluster_id, scope=USER, repo="", name=None, config=None):
         row = store.run(
             "INSERT INTO commands(name, scope, repo, cluster_id, path, risk, level, opted_in, version, status, sidecar_json) VALUES(?,?,?,?,?,?,?,0,1,?,?)",
             name, scope, repo, cluster_id, str(skill), draft["risk"], L1, ACTIVE, json.dumps(record))
+        # The store gives a removed command's number out again. Nothing that was predicted under it is this one's.
+        store.run("DELETE FROM predictions WHERE cmd_id=?", row.lastrowid)
         store.run("UPDATE clusters SET status='accepted' WHERE id=?", cluster_id)
         store.run("DELETE FROM drafts WHERE cluster_id=?", cluster_id)
     command = get(store, row.lastrowid)
@@ -187,9 +202,10 @@ def sync(store, config=None):
     for command in active(store):
         path = Path(command["path"])
         try:
-            digest = _digest(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            digest = _digest(text)
         except (OSError, UnicodeDecodeError):
-            digest = None
+            text, digest = "", None
         if digest == command["digest"]:
             continue
         with store.write():
@@ -198,7 +214,8 @@ def sync(store, config=None):
                 gone.append(command["name"])
             else:
                 store.run("UPDATE commands SET version=version+1, opted_in=0, risk='R2', level=MIN(level, ?) WHERE id=?", L2, command["id"])
-                set_record(store, command["id"], digest=digest, edited=time.time(), risk_by="an edit", unproven=True)
+                set_record(store, command["id"], digest=digest, edited=time.time(), risk_by="an edit", unproven=True,
+                           unseen=acts_unseen(text, command["rules"]))
                 changed.append(command["name"])
             if command["scope"] == USER and (where / ".git").exists():
                 verb = "Remove" if digest is None else "Edit"
@@ -278,28 +295,52 @@ def arm(store, command_id, level, repo, config=None):
 def standing(store, command, repo, config):
     """The command with its track record in this repository, counted from its last edit or demotion."""
     from core.predict import track_record  # it imports this module
-    since = max(command.get("edited", 0), command.get("demoted", 0))
+    since = max(command.get("accepted", 0), command.get("edited", 0), command.get("demoted", 0))
     return {**command, "level": level_now(command), "record": track_record(store, command["id"], repo, config["show_at"], since)}
 
 
 RUNS_AFTER_EDIT = 3
 
 
+# What the front matter of a skill written by `draft` holds. `context`, `hooks` and others make a skill act where no
+# trace shows it.
+_OWN_KEYS = {"description", "argument-hint", "arguments", "allowed-tools", "disable-model-invocation"}
+
+
+def acts_unseen(text, rules):
+    """Whether an edited skill can do something that leaves no tool call to judge it by."""
+    if re.search(r"!\s*`|^\s*(`{3,}|~{3,})\s*!", text, re.M):
+        return True  # a command that runs as the skill loads
+    m = re.match(r"---\n(.*?)\n---(\n|$)", text, re.S)
+    if not m:
+        return text.lstrip().startswith("---")
+    for line in m.group(1).split("\n"):
+        key = re.match(r"([\w-]+):", line)
+        if not key or key.group(1) not in _OWN_KEYS:
+            return True
+        if key.group(1) == "allowed-tools" and line != f"allowed-tools: {json.dumps(rules, ensure_ascii=False)}":
+            return True
+    return False
+
+
 def review_risk(store, found):
     """Lets a command's class follow what its runs really do. `found`: the stored turns as `predict.events` gives them.
 
     A worse run raises the class at once and withdraws the opt-in. Only an edit can ever lower it: the edit itself
-    makes the command R2, since nothing is known of the new text, and its first runs then say what it is.
+    makes the command R2, since nothing is known of the new text, and its first runs then say what it is. Only runs of
+    the command itself say that. The same request made in other words shows what Claude does without it.
     """
+    from core.predict import is_run_of  # it imports this module
     for command in active(store):
         since = command.get("edited", 0)
-        runs = [json.loads(e.turn["trace_json"]) for e in found if e.symbol == command["id"] and e.ts > since]
-        runs = [r for r in runs if r]
+        own = [e for e in found if e.ts > since and is_run_of(e.turn, command)]
+        seen = own if command.get("unproven") else own + [e for e in found if e.ts > since and e.symbol == command["id"]]
+        runs = [r for r in (json.loads(e.turn["trace_json"]) for e in seen) if r]
         if not runs:
             continue
         worst, by = risk.of_runs(runs)
         if command.get("unproven"):
-            if len(runs) >= RUNS_AFTER_EDIT:
+            if len(runs) >= RUNS_AFTER_EDIT and not command.get("unseen"):
                 with store.write():
                     store.run("UPDATE commands SET risk=? WHERE id=?", worst, command["id"])
                     set_record(store, command["id"], risk_by=by, unproven=False)

@@ -23,12 +23,12 @@ async function bandText($: any) {
 }
 
 /** One whole turn: who asked for it, in which permission mode, and how it ended. */
-async function turn($: any, asked: any, { id = 't1', by = person(), mode = 'default' as string | null, isAborted = false }: any = {}) {
+async function turn($: any, asked: any, { id = 't1', by = person(), mode = 'default' as string | null, isAborted = false, text = undefined }: any = {}) {
   if (by !== null) {
     await $.prompt.submit(by)
   }
 
-  await $.turn.start({ turnId: id, text: '' })
+  await $.turn.start({ turnId: id, text: text ?? by?.text ?? '' })
   await $.classic.Stop({ stop_hook_active: false, ...(mode === null ? {} : { permission_mode: mode }) })
   await $.turn.complete({ answer: '', durationMs: 1, isAborted, turnId: id, reason: isAborted ? 'aborted' : 'answered' })
   await asked.clock.advance(1)
@@ -40,7 +40,7 @@ test('an immediate run asks the core once more, then runs and says so', async ($
   const asked = engine(on, { snapshot: guess('immediate'), confirm: OK })
   await turn($, asked)
   expect(of(asked, 'turn')[0].slice(-4)).toEqual(['--mode', 'default', '--by', 'person'])
-  expect(of(asked, 'confirm')).toEqual([['confirm', '11', '--repo', '/work/app', '--mode', 'default', '--by', 'person']])
+  expect(of(asked, 'confirm')).toEqual([['confirm', '11', '--repo', '/work/app', '--cwd', '/work/app/src', '--mode', 'default', '--by', 'person']])
   expect(asked.ran).toEqual(RAN)
   expect(asked.toasts[0]).toContain('Running /list-pulls by itself: 0.93, after git commit')
 })
@@ -158,6 +158,17 @@ test('only a prompt of the person at an idle prompt counts as theirs', async ($,
   }
 })
 
+test('a command the person typed is theirs, by its own record and no other', async ($, on) => {
+  const asked = engine(on, { snapshot: EMPTY })
+  const typed = person('/lib:list a', { command: { name: 'lib:list', args: 'a' } })
+  const record = (name: string) => `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>a</command-args>`
+  let n = 0
+  for (const [text, expected] of [[record('lib:list'), 'person'], [record('lib:other'), 'other'], ['/lib:list a', 'other'], ['', 'other']] as const) {
+    await turn($, asked, { id: `t${++n}`, by: typed, text })
+    expect(of(asked, 'turn').at(-1).slice(-1)).toEqual([expected])
+  }
+})
+
 test('the permission mode is passed on as it was last seen, and as unknown when it was not', async ($, on) => {
   const asked = engine(on, { snapshot: EMPTY })
   let n = 0
@@ -179,11 +190,65 @@ for (const action of ['immediate', 'countdown']) {
 
 test('a box that fills while the core is asked holds it back too', async ($, on) => {
   const answers: any = { snapshot: guess('immediate'), confirm: OK, box: '' }
-  answers.asked = (verb: string) => { if (verb === 'confirm') answers.box = 'wait' }
+  answers.during = (verb: string) => { if (verb === 'confirm') answers.box = 'wait' }
   const asked = engine(on, answers)
   await turn($, asked)
   expect(of(asked, 'confirm').length).toBe(1)
   expect(asked.ran).toEqual([])
+  expect(of(asked, 'reject')).toEqual([['reject', '11', 'cancelled']])
+})
+
+test('a key pressed and taken back while the core is asked is a no all the same', async ($, on) => {
+  const during = async (verb: string) => {
+    if (verb === 'confirm') {
+      await type($)
+    }
+  }
+  const asked = engine(on, { snapshot: guess('immediate'), confirm: OK, during })
+  await turn($, asked)
+  expect(of(asked, 'confirm').length).toBe(1)
+  expect(of(asked, 'reject')).toEqual([['reject', '11', 'cancelled']])
+  expect(asked.ran).toEqual([])
+})
+
+for (const [name, verdict, ran] of [['would ask', 'ask', 1], ['would refuse', 'deny', 1], ['would allow anything', 'allow', 0], ['gives no verdict', undefined, 1]] as const) {
+  test(`where the engine ${name}, ${ran === 1 ? 'a run is guarded' : 'nothing runs, whatever the mode is called'}`, async ($, on) => {
+    const asked = engine(on, { snapshot: guess('immediate'), confirm: OK, verdict })
+    await turn($, asked)
+    expect(asked.ran.length).toBe(ran)
+    expect(of(asked, 'turn')[0]).toContain(ran === 1 ? 'default' : 'bypassPermissions')
+  })
+}
+
+test('permissions bypassed during the countdown stop the run at its end', async ($, on) => {
+  const answers: any = { snapshot: guess('countdown'), confirm: OK }
+  const asked = engine(on, answers)
+  await turn($, asked)
+  await asked.clock.advance(4000)
+  answers.verdict = 'allow'
+  await asked.clock.advance(10_000)
+  expect(of(asked, 'confirm')[0]).toContain('bypassPermissions')
+  expect(asked.ran).toEqual([])
+})
+
+test("a turn of somebody else's is not taken for the person's after a prompt that started none", async ($, on) => {
+  const answers: any = { snapshot: EMPTY }
+  const asked = engine(on, answers)
+  let n = 0
+  for (const start of [
+    async () => { await $.prompt.submit({ text: 'done', wait: false, origin: { kind: 'task-notification' } } as any) },
+    async () => { await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'peer' } } as any) },
+    async () => {},
+  ]) {
+    await $.prompt.submit(person('a prompt that starts no turn'))
+    await start()
+    await turn($, asked, { id: `t${++n}`, by: null, text: 'done' })
+    expect(of(asked, 'turn').at(-1).slice(-1)).toEqual(['other'])
+  }
+  answers.drops = true
+  await $.prompt.submit(person('refused by a hook'))
+  await turn($, asked, { id: 't9', by: null, text: 'refused by a hook' })
+  expect(of(asked, 'turn').at(-1).slice(-1)).toEqual(['other'])
 })
 
 test("the model's choice never runs, whatever the core says", async ($, on) => {

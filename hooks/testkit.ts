@@ -29,6 +29,8 @@ export function engine(on: any, answers: Record<string, any> = {}) {
   on('session.repo', () => ({ value: { root: '/work/app', remote: null, internal: false, name: null } }))
   on('turn.complete', () => ({ text: '' }))
   on('classic.Stop', () => ({}))
+  on('session.cwd', () => ({ value: '/work/app/src' }))
+  on('tool.check', { tool: 'Bash' }, () => ({ decision: answers.verdict ?? 'ask' }))
   on('classic.UserPromptSubmit', () => ({}))
   on('prompt.edit', (_: any, e: any) => ({ text: e.text + e.inputText, cursor: e.cursor + e.inputText.length }))
   on('prompt.change', (_: any, e: any) => ({ text: e.text }))
@@ -45,7 +47,7 @@ export function engine(on: any, answers: Record<string, any> = {}) {
     if (answers.notLoaded) throw new Error('unknown command')
     return { text: '' }
   })
-  on('prompt.submit', (_: any, e: any) => { asked.sent.push(e.text); return { text: e.text } })
+  on('prompt.submit', (_: any, e: any) => { asked.sent.push(e.text); return answers.drops ? { drop: 'no' } : { text: e.text } })
   on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => {
     asked.asks.push(e.questions[0])
     if (answers.choose === undefined) return { deny: 'dismissed' }
@@ -55,7 +57,7 @@ export function engine(on: any, answers: Record<string, any> = {}) {
     await answers.held
     const args = e.argv.slice(3)
     asked.core.push(args)
-    answers.asked?.(args[0])
+    await answers.during?.(args[0])
     asked.env.push(e.init?.env)
     asked.stdin.push(e.init?.stdin ?? '')
     if (answers[`fail:${args[0]}`]) throw new Error('timed out')

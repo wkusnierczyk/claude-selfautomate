@@ -20,6 +20,9 @@ let next: 'person' | 'auto' | 'other' = 'other'
 /** The prediction being counted down, and the one that last ran by itself; 0 for none. */
 let counting = 0
 let ran = 0
+/** The text of the person's last prompt, or its command's record, by which its turn is known, and whether they touched the box during a run's checks. */
+let asked = ''
+let wasTouched = false
 
 export function configure(given: PluginOptions): void {
   options = given
@@ -60,8 +63,10 @@ async function run($: EngineInterface, since: string, prediction: Prediction): P
     return
   }
 
+  wasTouched = false
   const repo = await repository($)
-  const { out, error } = await core($, options, ['confirm', String(prediction.id), '--repo', repo, '--mode', mode, '--by', by])
+  const where = ['--repo', repo, '--cwd', await $.session.cwd()]
+  const { out, error } = await core($, options, ['confirm', String(prediction.id), ...where, ...(await facts($))])
   let answer: { ok?: boolean; error?: string; result?: { name: string; invocation: string } } = {}
 
   try {
@@ -78,8 +83,14 @@ async function run($: EngineInterface, since: string, prediction: Prediction): P
     return
   }
 
-  // The check took a moment. Whatever the person did in it comes first.
-  if (isLate(since) || !(await isBoxEmpty($))) {
+  // The check took a moment. Whatever the person did in it comes first, and counts as a no like any key before it.
+  if (wasTouched || !(await isBoxEmpty($))) {
+    await reject($, prediction.id, 'cancelled')
+
+    return
+  }
+
+  if (isLate(since) || !(await isGuarded($))) {
     return
   }
 
@@ -116,8 +127,23 @@ function count($: EngineInterface, since: string, prediction: Prediction, left: 
 }
 
 /** What to tell the core of the turn that just ended. */
-export function facts(): string[] {
-  return ['--mode', mode, '--by', by]
+export async function facts($: EngineInterface): Promise<string[]> {
+  return ['--mode', (await isGuarded($)) ? mode : 'bypassPermissions', '--by', by]
+}
+
+/**
+ * Whether a command nobody has allowed would still be asked about, now. The mode is only told with a prompt or at a
+ * turn's end and can change in between. The engine's own verdict cannot be out of date, and it also shows where every
+ * command is allowed by a rule. Nothing runs and nothing is drawn.
+ */
+async function isGuarded($: EngineInterface): Promise<boolean> {
+  try {
+    const verdict = await $.tool.check({ tool: 'Bash', input: { command: 'selfautomate-probe --would-anything-ask' } })
+
+    return verdict.decision === 'ask' || verdict.decision === 'deny'
+  } catch {
+    return false
+  }
 }
 
 export function sawMode(value: unknown): void {
@@ -130,6 +156,9 @@ export function submitted($: EngineInterface, e: PromptSubmitInput): void {
 
   if (isPerson) {
     next = e.turnId === undefined ? 'person' : 'other'
+    asked = e.command === undefined ? e.text.trim() : `<command-name>/${e.command.name}</command-name>`
+  } else if (!(next === 'auto' && e.origin.kind === 'plugin' && e.origin.name === $.plugin.name)) {
+    next = 'other'
   }
 
   if (counting !== 0) {
@@ -137,10 +166,20 @@ export function submitted($: EngineInterface, e: PromptSubmitInput): void {
   }
 }
 
-export function started($: EngineInterface, id: string): void {
+/** Whether a turn with this text is the one the person's last prompt asked for. A command's turn begins with its record. */
+function isOf(text: string): boolean {
+  return asked.startsWith('<command-name>') ? text.includes(asked) : text.trim() === asked
+}
+
+/** The prompt was dropped: no turn of it will come, and the next one is somebody else's. */
+export function dropped(): void {
+  next = 'other'
+}
+
+export function started($: EngineInterface, id: string, text: string): void {
   turn = id
   isRunning = true
-  by = next
+  by = next === 'person' && !isOf(text) ? 'other' : next
   next = 'other'
 
   if (by !== 'auto') {
@@ -164,6 +203,8 @@ export function ended($: EngineInterface, isAborted: boolean): void {
 
 /** The person touched the prompt box. */
 export function touched($: EngineInterface): void {
+  wasTouched = true
+
   if (counting !== 0) {
     soon($, () => cancel($))
   }
