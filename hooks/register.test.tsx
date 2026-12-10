@@ -10,7 +10,7 @@ const COMMAND = {
   ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
   invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, settable: 2, snoozed_until: 0, opted_in: false, cues: ['list', 'pull'],
 }
-const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true }
+const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true, tie: null }
 const FULL = { ...EMPTY, drafts: [DRAFT], library: [COMMAND], retired: [{ ...COMMAND, id: 4, name: 'old-one' }] }
 
 const PANE = {
@@ -21,7 +21,7 @@ const PANE = {
 /** Stands for the engine and the core: `answers` by the core's verb. Returns what was asked of them. */
 function engine(on: any, answers: Record<string, any> = {}) {
   const clock = mock.clock(on)
-  const asked = { clock, core: [] as string[][], status: [] as unknown[], ran: [] as unknown[], filled: [] as string[], toasts: [] as string[], env: [] as any[], stdin: [] as string[], asks: [] as any[], sent: [] as string[] }
+  const asked = { clock, core: [] as string[][], status: [] as unknown[], ran: [] as unknown[], filled: [] as string[], toasts: [] as string[], env: [] as any[], stdin: [] as string[], asks: [] as any[], sent: [] as string[], forks: [] as string[] }
   on('command.register', () => ({ value: { command: 'selfautomate' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '/t/s.jsonl' } }))
@@ -32,6 +32,7 @@ function engine(on: any, answers: Record<string, any> = {}) {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', (_: any, e: any) => { asked.status.push(e.text); return { value: undefined } })
   on('ui.toast', (_: any, e: any) => { asked.toasts.push(e.text); return { value: undefined } })
+  on('model.fork', (_: any, e: any) => { asked.forks.push(e.prompt); return { value: answers.fork ?? { isAnswered: false, reason: 'nothing-to-fork' } } })
   on('prompt.read', () => ({ value: { text: answers.box ?? '', cursor: 0 } }))
   on('prompt.fill', (_: any, e: any) => { asked.filled.push(e.text); return { isFilled: true } })
   on('command.run', (_: any, e: any) => {
@@ -474,4 +475,37 @@ test('a snoozed command says until when', async ($, on) => {
   await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
   expect(await texts(ui)).toContain('until 2026-09-28')
   await ui.unmount()
+})
+
+const TIE = { ...EMPTY, library: [COMMAND], tie: { prediction: 11, prompt: 'Which?' } }
+const SETTLED = { ...EMPTY, library: [COMMAND], predicted: [{ ...GUESS, layer: 2, reason: "the model's choice of two" }] }
+const usage = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+
+test('a tie goes to the model, and its answer to the core', async ($, on) => {
+  const asked = engine(on, { snapshot: TIE, tie: SETTLED, fork: { isAnswered: true, text: '3', usage } })
+  await turn($, asked)
+  expect(asked.forks).toEqual(['Which?'])
+  expect(asked.core.at(-1)).toEqual(['tie', '11'])
+  expect(asked.stdin.at(-1)).toBe('3')
+  expect(await band($, on)).toContain("the model's choice of two")
+})
+
+test('no model is asked without a tie, and one that fails changes nothing', async ($, on) => {
+  const answers = { snapshot: { ...TIE, tie: null } as any }
+  const asked = engine(on, answers)
+  await turn($, asked)
+  expect(asked.forks).toEqual([])
+  answers.snapshot = TIE
+  await turn($, asked, 't2')
+  expect(asked.forks.length).toBe(1)
+  expect(asked.core.filter(args => args[0] === 'tie')).toEqual([])
+  expect(await band($, on)).not.toContain('Not now')
+})
+
+test("the model's choice never fills the prompt box, whatever the core says", async ($, on) => {
+  const settled = { ...SETTLED, predicted: [{ ...SETTLED.predicted[0], action: 'prefill' }] }
+  const asked = engine(on, { snapshot: TIE, tie: settled, fork: { isAnswered: true, text: '3', usage } })
+  await turn($, asked)
+  expect(asked.filled).toEqual([])
+  expect(asked.ran).toEqual([])
 })
