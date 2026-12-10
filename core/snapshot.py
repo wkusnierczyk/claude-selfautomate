@@ -3,13 +3,12 @@ import json
 import sys
 import time
 
-from core import draft, ingest, library, match, predict
+from core import draft, ingest, library, match, policy, predict
 from core import config as settings
 from core.store import Store
 
 VERSION = 1
 MAX_DRAFTS = 10
-CAP = {"R0": 4, "R1": 3, "R2": 2}
 
 
 def _why(e, samples):
@@ -43,14 +42,14 @@ def commands(store, status):
             "params": [p["name"] for p in (c["template"] or {}).get("params", [])], "risk": c["risk"], "risk_by": c["risk_by"],
             "cues": match.cues(c["template"]) if c["template"] else [],
             "tools": c["tools"], "rules": c["rules"], "once": c["once"], "files": c["evidence"]["files"],
-            "level": min(c["level"], CAP.get(c["risk"], 0)), "cap": CAP.get(c["risk"], 0), "opted_in": bool(c["opted_in"])})
+            "level": min(c["level"], policy.cap(c["risk"])), "cap": policy.cap(c["risk"]), "opted_in": bool(c["opted_in"])})
     return out
 
 
-def snapshot(store):
+def snapshot(store, predicted=()):
     found, active = drafts(store), commands(store, library.ACTIVE)
     armed = sum(1 for c in active if c["level"] >= 3 and c["opted_in"])
-    return {"version": VERSION, "at": time.time(), "predicted": [], "library": active, "drafts": found,
+    return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
             "retired": commands(store, "retired"), "armed": armed, "registered": bool(store.get_meta("registered"))}
 
 
@@ -82,19 +81,33 @@ def add_arguments(sub):
     p.set_defaults(run=_status)
 
 
+def _predict(store, config, session):
+    """The guess after a turn, with what the policy lets it do; nothing in shadow mode, where it is only logged."""
+    found = predict.after_turn(store, session, "shadow")
+    if not found or config["predictions"] != "show":
+        return []
+    command = library.get(store, found["command"])
+    # The core says what may be done at an idle prompt; whether the prompt is idle, the mod knows when it acts.
+    action = policy.decide(found, command, policy.State(idle=True), config["show_at"])
+    if action == policy.NONE:
+        return []
+    store.run("UPDATE predictions SET shown_as=? WHERE id=?", action, found["id"])
+    return [{"id": found["id"], "command": found["command"], "p": found["p"], "reason": found["reason"], "layer": found["layer"], "action": action}]
+
+
 def _turn(args):
     def act(store, config):
+        predicted = []
         if args.transcript and not ingest.is_off():
             try:
                 turns = ingest.ingest(store, args.transcript, config)
                 ingest.tidy(store, config)
                 library.sync(store, config)
                 if turns:
-                    # Shadow mode: the guess goes to the log and nowhere else. `predicted` below stays empty.
-                    predict.after_turn(store, turns[-1].session, "shadow")
+                    predicted = _predict(store, config, turns[-1].session)
             except Exception as e:  # noqa: BLE001, what is already known is still worth showing
                 ingest.log_failure(e)
-        return snapshot(store)
+        return snapshot(store, predicted)
     return _print(act)
 
 
