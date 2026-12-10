@@ -32,7 +32,7 @@ def drafts(store):
             "cluster": row["id"], "name": d["name"], "title": d["title"], "summary": d["summary"], "source": d["source"],
             "why": _why(found, d["samples"]), "params": [p["name"] for p in (d["template"] or {}).get("params", [])],
             "risk": d["risk"], "risk_by": d["risk_by"], "tools": d["tools"], "rules": d["rules"], "once": d["once"],
-            "files": d["evidence"]["files"], "text": d["text"]})
+            "files": d["evidence"]["files"], "text": d["text"], "verified": d.get("verified")})
     return out
 
 

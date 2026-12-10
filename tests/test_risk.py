@@ -13,6 +13,8 @@ TABLE = {
         git -C sub log
         git branch --show-current
         git branch -a
+        git tag --sort=-v:refname
+        git tag -l 'v*'
         git stash list
         git rev-parse --show-toplevel
         [ -f a.py ] && cat a.py
@@ -133,6 +135,8 @@ TABLE = {
         ls & rm x
         ls | sh
         git tag -d v1
+        git tag -f v1
+        git tag --delete v1
         git branch -M x
         git branch -f main HEAD~5
         git stash clear

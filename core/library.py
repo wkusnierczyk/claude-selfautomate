@@ -138,6 +138,8 @@ def accept(store, cluster_id, scope=USER, repo="", name=None, config=None):
         skill = where / "skills" / name / "SKILL.md"
     else:
         raise Refused(f"There is no scope “{scope}”: user or project.")
+    if draft.get("verified") and not draft["verified"]["ok"]:
+        raise Refused("Its trial run did something else than the past runs. Let the model word it again, or dismiss it.")
     with store.write():
         if store.one("SELECT 1 FROM commands WHERE cluster_id=? AND status=?", cluster_id, ACTIVE):
             raise Refused("This draft was accepted already.")

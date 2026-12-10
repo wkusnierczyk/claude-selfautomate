@@ -413,7 +413,7 @@ def _git(args, dynamic, place):
     if dynamic <= GLOB and (
             verb == "branch" and (not words and only(r"-a|-r|-v|-vv|--all|--remotes|--show-current|--list|--format=.*|--sort=.*")
                                   or options[:1] in (["--list"], ["--contains"], ["--merged"], ["--no-merged"]) and only(r"--(list|contains|merged|no-merged|all|remotes)|-a|-r"))
-            or verb == "tag" and (not args or options[:1] in (["-l"], ["--list"]) and only(r"-l|--list|--sort=.*|-n\d*"))
+            or verb == "tag" and (not words or options[:1] in (["-l"], ["--list"])) and (only(r"-l|--list|--sort=.*|-n\d*"))
             or verb == "remote" and (args in ([], ["-v"]) or words[:1] in (["get-url"], ["show"]) and not options)
             or verb == "config" and options[:1] in (["--get"], ["--list"], ["-l"], ["--get-all"]) and only(r"--get|--list|-l|--get-all|--global|--local|--show-origin")
             or verb == "stash" and (words[:1] == ["list"] or words[:1] == ["show"]) and only(r"-p|--stat|--oneline")

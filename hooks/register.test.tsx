@@ -529,3 +529,22 @@ test('the status line says when armed commands are switched off', async ($, on) 
   await turn($, asked)
   expect(asked.status.at(-1)).toBe('sa: 0 drafts · 2 armed (auto off)')
 })
+
+test('a worded draft can be tried out, and its result is shown', async ($, on) => {
+  const failed = { ok: false, missing: ['git log'], extra: ['Write'], worse: ['git push'], with: 'x' }
+  const answers: any = { snapshot: { ...EMPTY, drafts: [{ ...DRAFT, source: 'model' }] }, verify: { ok: true, result: failed } }
+  const asked = engine(on, answers)
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:draft:7' })
+  await $.ui.press({ plugin: 'selfautomate', key: 'verify:draft:7' })
+  expect(asked.core).toContainEqual(['verify', '7'])
+  const all = await texts(ui)
+  for (const part of ['cannot be accepted as it is', 'Not done: git log.', 'Done besides: Write.', 'Worse than its class allows: git push.']) {
+    expect(all).toContain(part)
+  }
+  answers.snapshot = { ...EMPTY, drafts: [{ ...DRAFT, source: 'model', risk: 'R2' }] }
+  await open($)
+  expect(await ui.find({ key: 'verify:draft:7' })).toBeUndefined()
+  await ui.unmount()
+})

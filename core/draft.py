@@ -84,7 +84,7 @@ def evidence(store, cluster_id):
     return {
         "cluster": cluster_id, "support": row["support"], "sessions": row["sessions"], "days": row["days"],
         "first_seen": row["first_seen"], "last_seen": row["last_seen"], "value": row["value"], "usual": json.loads(row["trace_json"]),
-        "turns": [t["id"] for t in turns], "prompts": [t["prompt"] for t in turns], "samples": list(dict.fromkeys(t["prompt"] for t in turns)),
+        "turns": [t["id"] for t in turns], "prompts": [t["prompt"] for t in turns], "repo_of": [t["repo"] for t in turns], "samples": list(dict.fromkeys(t["prompt"] for t in turns)),
         "repos": sorted({t["repo"] for t in turns}), "traces": [json.loads(t["trace_json"]) for t in turns],
         "files": sorted({f for t in turns for f in json.loads(t["files_json"])}), "corrections": list(dict.fromkeys(corrections))}
 
