@@ -163,8 +163,8 @@ def _judge(simple, place):
         program = shell.name_of(program)
     inner = _unwrapped(program, args)
     if inner is not None:
-        # A `cd` in a program of its own leads nowhere.
-        return _judge(simple._replace(argv=inner), place) if inner and inner[0] != "cd" else R2
+        # A `cd` in a program of its own leads nowhere, and what would be an assignment to the shell is a program to it.
+        return _judge(simple._replace(argv=inner), place) if inner and inner[0] != "cd" and not shell._ASSIGNMENT.match(inner[0]) else R2
     if program == "cd":
         place.cd(argv, dynamic)
         return R0

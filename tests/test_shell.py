@@ -1,3 +1,7 @@
+import random
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from core import shell
@@ -56,6 +60,71 @@ class ParseTest(unittest.TestCase):
                         "done", "for PATH in a; do ls; done", "echo $x[1]", "ls &! x", "ls\r", "echo <<E\nE x", "(ls) x", "exec ls", "ls >", "echo \\"]:
             with self.subTest(command):
                 self.assertIsNone(shell.parse(command))
+
+    def test_a_backslash_in_double_quotes_is_read_as_the_shells_read_it(self):
+        for command, expected in {
+            'find . "\\\n-delete"': ["find", ".", "-delete"],
+            'awk "BEGIN{sys\\\ntem(1)}"': ["awk", "BEGIN{system(1)}"],
+            'sed "s|A\\|B|;s|e;1e id #|x|" f': ["sed", "s|A\\|B|;s|e;1e id #|x|", "f"],
+            'grep "a\\.b" f': ["grep", "a\\.b", "f"],
+            'echo "\\$x \\"y\\" \\\\ \\`"': ["echo", '$x "y" \\ `'],
+        }.items():
+            with self.subTest(command):
+                self.assertEqual(shell.parse(command)[0].argv, expected)
+
+    def test_an_equals_sign_after_nothing_is_still_first(self):
+        for command in ['ls ""=x', "ls ''=x", "ls \\\n=x"]:
+            with self.subTest(command):
+                self.assertIsNone(shell.parse(command))
+
+    def test_a_quoted_word_is_no_assignment(self):
+        for command in ["'a=x/run.sh'", "a'='x/run.sh", '"a"=x/run.sh', "\\a=x/run.sh", "LANG=C 'a=x/run.sh'", "if 'a=b'; then ls; fi"]:
+            with self.subTest(command):
+                self.assertIsNone(shell.parse(command))
+        for command in ["a='x y' ls", 'TZ="UTC" date', "a=b\\ c ls", "env 'a=b' ls", "ls 'a=b'"]:
+            with self.subTest(command):
+                self.assertIsNotNone(shell.parse(command))
+
+    def test_words_are_split_as_the_shells_split_them(self):
+        """Generated lines of quoted and escaped pieces, through the parser and through each shell there is."""
+        rng = random.Random(7)
+        bare, single = ["a", "b", "-", "-o", "a=b", "="], ["a", " ", "=", "\\", '"', "\n", "$", "-", "\\\n"]
+        double = ["a", " ", "=", "'", "-", "\\\\", '\\"', "\\$", "\\`", "\\\n", "\\a", "\\ ", "\\-", "\\'", "\n"]
+        escaped = ["\\a", "\\ ", "\\=", "\\-", "\\\\", "\\'", '\\"', "\\$", "\\\n"]
+
+        def word():
+            pieces, solid = [], False   # whether the word has a character yet, so that no = can come first
+            for _ in range(rng.randint(1, 4)):
+                kind = rng.randrange(4)
+                if kind == 0:
+                    pieces.append(rng.choice(bare if solid else bare[:3]))  # zsh takes a word that begins with = for a program's path
+                    solid = True
+                elif kind == 1:
+                    pieces.append("'" + "".join(rng.choice(single) for _ in range(rng.randint(0, 4))) + "'")
+                elif kind == 2:
+                    pieces.append('"' + "".join(rng.choice(double) for _ in range(rng.randint(0, 5))) + '"')
+                else:
+                    pieces.append(rng.choice(escaped))
+                    solid = solid or pieces[-1] != "\\\n"
+            return "".join(pieces)
+
+        lines = [" ".join(word() for _ in range(rng.randint(1, 4))) for _ in range(400)]
+        ours = [shell.parse("printf x " + line) for line in lines]
+        self.assertGreater(sum(p is not None for p in ours), 300)
+        script = "".join(f"printf '%s\\0' x {line}\nprintf '\\1'\n" for line in lines)
+        ran = 0
+        for program in (["bash"], ["zsh", "-f"], ["sh"]):
+            if not shutil.which(program[0]):
+                continue
+            ran += 1
+            done = subprocess.run([*program, "-c", script], capture_output=True, cwd=tempfile.gettempdir(), check=False)
+            theirs = done.stdout.split(b"\1")
+            self.assertEqual(len(theirs), len(lines) + 1, done.stderr[:300])
+            for line, parsed, out in zip(lines, ours, theirs):
+                if parsed is not None:
+                    with self.subTest(shell=program[0], line=line):
+                        self.assertEqual([a.encode() for a in parsed[0].argv[1:]], out.split(b"\0")[:-1], line)
+        self.assertTrue(ran, "no shell to compare with")
 
     def test_an_expanded_program_name_is_unknown(self):
         self.assertEqual(names("$(which rm) x"), ["which", "?"])
