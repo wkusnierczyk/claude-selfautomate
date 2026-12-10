@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import config, draft, library
+from core import config, draft, library, match
 from core.capture import Turn
 from core.cluster import DAY, Miner
 from core.library import Refused
@@ -153,6 +153,63 @@ class LibraryTest(unittest.TestCase):
             self.assertNotIn("\n", line)
             self.assertEqual(shlex.split(line)[1:], [" ".join(a.split()) for a in args])
         self.assertEqual(library.invocation({"name": "x", "scope": "user"}), "/selfautomate-library:x")
+
+    def test_levels_stay_under_the_cap(self):
+        c = self.accept(self.cluster())
+        self.assertEqual(library.set_level(self.store, c["id"], 2)["level"], 2)
+        self.assertEqual(library.set_level(self.store, c["id"], 0)["level"], 0)
+        with self.assertRaisesRegex(Refused, "R1, because of Edit: at most countdown"):
+            library.set_level(self.store, c["id"], 4)
+        for level in (-1, 5):
+            with self.assertRaises(Refused):
+                library.set_level(self.store, c["id"], level)
+        with self.assertRaisesRegex(Refused, "goes up to prefill"):
+            library.set_level(self.store, c["id"], 3)
+
+    def test_a_change_of_level_withdraws_the_opt_in(self):
+        c = self.accept(self.cluster())
+        self.store.run("UPDATE commands SET opted_in=1")
+        self.assertEqual(library.set_level(self.store, c["id"], 1)["opted_in"], 0)
+
+    def test_snooze(self):
+        c = library.snooze(self.store, self.accept(self.cluster())["id"], 7)
+        self.assertEqual((library.level_now(c), library.level_now(c, c["snoozed_until"] + 1)), (0, 1))
+        self.assertIsNone(match.find(self.store, "update the changelog for 9.0.0", "/r", self.config))
+        self.assertEqual(library.level_now(library.set_level(self.store, c["id"], 1)), 1)
+        for days in (0, -1, 400):
+            with self.assertRaises(Refused):
+                library.snooze(self.store, c["id"], days)
+
+    def test_retire_and_restore_keep_the_text(self):
+        c = self.accept(self.cluster())
+        text = Path(c["path"]).read_text()
+        self.store.run("UPDATE commands SET level=2, opted_in=1")
+        r = library.retire(self.store, c["id"], self.config)
+        self.assertEqual((r["status"], r["opted_in"], Path(r["path"]).read_text()), ("retired", 0, text))
+        self.assertFalse(Path(c["path"]).exists())
+        self.assertEqual(library.active(self.store), [])
+        with self.assertRaises(Refused):
+            library.set_level(self.store, c["id"], 2)
+        with self.assertRaises(Refused):
+            library.retire(self.store, c["id"], self.config)
+        b = library.restore(self.store, c["id"], self.config)
+        self.assertEqual((b["status"], b["level"], b["path"], Path(b["path"]).read_text()), ("active", 1, c["path"], text))
+        self.assertEqual(library.sync(self.store, self.config), ([], []))
+        self.assertEqual(self.log()[:2], ["Restore update-changelog", "Retire update-changelog"])
+
+    def test_a_retired_command_can_be_removed(self):
+        c = library.retire(self.store, self.accept(self.cluster())["id"], self.config)
+        library.remove(self.store, c["id"], self.config)
+        self.assertFalse(Path(c["path"]).exists())
+        self.assertEqual(self.log()[0], "Remove update-changelog")
+
+    def test_a_retired_command_keeps_its_name(self):
+        c = library.retire(self.store, self.accept(self.cluster())["id"], self.config)
+        other = self.cluster("readme")
+        with self.assertRaisesRegex(Refused, "retired command named update-changelog"):
+            self.accept(other, name="update-changelog")
+        library.remove(self.store, c["id"], self.config)
+        self.accept(other, name="update-changelog")
 
     def test_dismiss(self):
         cluster = self.cluster()
