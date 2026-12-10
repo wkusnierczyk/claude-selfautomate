@@ -28,7 +28,7 @@ _READ_TOOLS = {"Read", "Grep", "Glob", "LS", "NotebookRead", "TodoRead", "TodoWr
 _WRITE_TOOLS = {"Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 
 # Programs that cannot write, run or send anything, whatever they are given.
-_PURE = frozenset("""
+PURE = frozenset("""
 ls cat head tail wc grep egrep fgrep echo pwd true false : sleep basename dirname realpath readlink stat whoami id uname df du cut
 tr nl comm cmp diff md5 md5sum shasum sha256sum cksum jq tac rev fold seq which type column
 """.split())
@@ -172,7 +172,7 @@ def _judge(simple, place):
     if program == "cd":
         place.cd(argv, dynamic)
         return R0
-    if program in _PURE:
+    if program in PURE:
         return R0
     rule = _RULES.get(program)
     if rule is None:

@@ -1,12 +1,17 @@
-"""Runs a draft once, headless, in a throwaway work tree, and compares what it did with what the past runs did.
+"""Runs a draft once, headless, in a throwaway copy of the repository, and compares what it did with what the past runs did.
 
 It costs a model run and is done only when asked for. A draft of class R2 is never run: what it reaches outside the
 work tree would be real.
+
+Nobody watches the run, and what it reads can steer it. So it works in a clone that shares nothing with the repository,
+not even a stash, and it may only read, and write files inside the clone. Every other action it takes is refused by
+Claude Code, and still counts: the comparison is of what the draft set out to do.
 """
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -17,7 +22,9 @@ from core.cluster import action_similarity, signature
 from core.library import Refused
 
 ALIKE = 0.5          # least likeness of the actions for the draft to pass
-TIMEOUT = 600        # seconds
+TIMEOUT = 420        # seconds; well under the ten minutes the mod gives the core, which must be there to clean up
+PREFIX = "selfautomate-"
+STALE = 3600         # seconds after which a trial's folder is one that a killed trial left behind
 BUDGET = "1"         # dollars, where the plan counts them
 
 
@@ -32,13 +39,18 @@ def past_run(found):
 
 
 def rules_for(traces):
-    """The tools a verification may use without asking: what the past runs used, if it only reads or writes the tree."""
+    """The tools a verification may use without asking.
+
+    Reading; writing files below the folder it runs in, if the past runs wrote in the tree; and of the programs they
+    ran, those that can neither write nor run anything whatever they are handed. A rule covers every argument, so
+    `sed`, `xargs`, `git log` (which can write a file) or a test runner (which runs the tree's own code) get none.
+    """
     out = {"Read", "Grep", "Glob"}
     for trace in traces:
         for item in trace:
             if item["t"] in ("Edit", "Write", "NotebookEdit") and item.get("r") == risk.R1:
-                out |= {"Edit", "Write"}
-            if item.get("r") in (risk.R0, risk.R1) and re.fullmatch(r"[a-z][\w.+-]*( [a-z][\w:.-]*)*", item["t"]):
+                out |= {"Edit(./**)", "Write(./**)"}
+            if item.get("r") == risk.R0 and item["t"] in risk.PURE and re.fullmatch(r"[a-z][a-z0-9]*", item["t"]):
                 out.add(f"Bash({item['t']} *)")
                 out.add(f"Bash({item['t']})")
     return sorted(out)
@@ -78,10 +90,43 @@ def compare(trace, usual, allowed_risk):
 
 def _git(where, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG_")}
-    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=where, env=env, capture_output=True, text=True, timeout=120)
+    try:
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=where, env=env, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refused(f"git {args[0]} could not be run: {type(e).__name__}.") from None
 
 
-def verify(store, cluster_id, run=subprocess.run):
+def _run(command, timeout=None, **kw):
+    """`subprocess.run` for a program with children of its own: when time is up, or this process is told to stop,
+    the whole group goes, so that no model run outlives its trial."""
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, **kw) as child:
+        try:
+            out, err = child.communicate(timeout=timeout)
+        finally:
+            if child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except OSError:
+                    child.kill()
+    return subprocess.CompletedProcess(command, child.returncode, out, err)
+
+
+def _stopped(*_):
+    raise SystemExit(143)
+
+
+def sweep(now=None):
+    """Removes what a trial that was killed outright left in the temporary folder."""
+    now = time.time() if now is None else now
+    for folder in Path(tempfile.gettempdir()).glob(PREFIX + "*"):
+        try:
+            if folder.is_dir() and not folder.is_symlink() and now - folder.stat().st_mtime > STALE:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def verify(store, cluster_id, run=_run):
     """Runs the kept draft of a cluster and keeps the result with it. Returns the result."""
     kept, found = draft.stored(store, cluster_id), draft.evidence(store, cluster_id)
     if not kept or not found:
@@ -92,12 +137,20 @@ def verify(store, cluster_id, run=subprocess.run):
     if not past:
         raise Refused("None of its past runs can be repeated: their repository is gone, or their request has no common form.")
     prompt, args, repo = past
-    base = Path(tempfile.mkdtemp(prefix="selfautomate-"))
+    sweep()
+    base = Path(tempfile.mkdtemp(prefix=PREFIX))
     tree = base / "tree"
+    # The mod ends a core that takes too long with SIGTERM, which would skip the clean-up below.
     try:
-        made = _git(repo, "worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+        before = signal.signal(signal.SIGTERM, _stopped)
+    except ValueError:  # not the main thread
+        before = None
+    try:
+        # A clone, not a work tree: a work tree shares its repository's stashes, branches and tags.
+        made = _git(base, "clone", "--quiet", "--depth", "1", "--no-tags", Path(repo).resolve().as_uri(), str(tree))
         if made.returncode:
-            raise Refused(f"No work tree could be made in {repo}: {made.stderr.strip()[:200]}")
+            raise Refused(f"No copy of {repo} could be made: {made.stderr.strip()[:200]}")
+        _git(tree, "remote", "remove", "origin")
         plugin = base / "plugin"
         (plugin / ".claude-plugin").mkdir(parents=True)
         (plugin / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": library.PLUGIN, "description": "A draft being verified."}))
@@ -108,7 +161,7 @@ def verify(store, cluster_id, run=subprocess.run):
                    "--permission-mode", "dontAsk", "--allowedTools", ",".join(rules_for(found["traces"])), "--max-budget-usd", BUDGET,
                    "--output-format", "stream-json", "--verbose"]
         try:
-            done = run(command, cwd=tree, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+            done = run(command, cwd=tree, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
                        env={**os.environ, "SELFAUTOMATE_DISABLED": "1"})
         except subprocess.TimeoutExpired:
             raise Refused(f"The run took longer than {TIMEOUT // 60} minutes and was stopped.") from None
@@ -119,14 +172,14 @@ def verify(store, cluster_id, run=subprocess.run):
             raise Refused(f"The run failed: {(done.stderr or done.stdout).strip()[-200:]}")
         result = {**compare(trace, found["usual"], kept["risk"]), "at": time.time(), "with": prompt[:200]}
     finally:
-        _git(repo, "worktree", "remove", "--force", str(tree))
         shutil.rmtree(base, ignore_errors=True)
-        _git(repo, "worktree", "prune")
+        if before is not None:
+            signal.signal(signal.SIGTERM, before)
     draft.save(store, cluster_id, {**kept, "verified": result})
     return result
 
 
 def add_arguments(sub):
-    p = sub.add_parser("verify", help="run a draft once in a throwaway work tree and compare what it does with the past runs; costs a model run")
+    p = sub.add_parser("verify", help="run a draft once in a throwaway copy of its repository and compare what it does with the past runs; costs a model run")
     p.add_argument("cluster", type=int)
     p.set_defaults(run=library.answering(lambda store, a: verify(store, a.cluster)))

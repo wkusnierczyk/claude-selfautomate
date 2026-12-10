@@ -380,6 +380,7 @@ The sections above are the draft as it was. This is what was built differently, 
 - *The model is asked only when the person asks*, not for every candidate.
 - *Risk classes are an allow-list*, judged per call while the transcript is read. An adversarial review of the first version, a list of what is dangerous, found some fifty harmful command lines classed as harmless. A command's class also follows its later runs, and an edited command counts as R2 until its own runs show otherwise.
 - *A trial run* may look around more than the past runs did. Only writing with something else, doing less, or doing worse counts as a mismatch.
+- *A trial run works in a clone, not a work tree*, and may only read and write files inside it. A work tree shares stashes, branches and tags with its repository, and a rule that allows a program allows it with every argument. What the run is refused still counts in the comparison.
 
 **Interception** uses a dialog, not the band: the prompt is already on its way and has to be held. A request is matched only when the command covers all of it, and every doubt is a no.
 

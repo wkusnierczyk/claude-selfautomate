@@ -1,7 +1,10 @@
 import json
 import os
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -38,6 +41,7 @@ class VerifyTest(unittest.TestCase):
         (self.repo / "CHANGELOG.md").write_text("x\n")
         self.git("add", "-A")
         self.git("-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "-m", "x")
+        self.branch = self.git("branch", "--show-current").strip()
         self.store = Store(":memory:")
         self.addCleanup(self.store.close)
         self.config = {**config.DEFAULTS, "library_dir": str(self.dir / "lib")}
@@ -53,7 +57,8 @@ class VerifyTest(unittest.TestCase):
                                                prompt=f"update the {what} for 2.{day}.0", trace=[{"t": t, "r": r} for t, r in trace]))
         return found
 
-    def verify(self, out=None, cluster=None, error=None, code=0):
+    def verify(self, out=None, cluster=None, error=None, code=0, inside_git=()):
+        self.said = []
         def run(command, **kw):
             self.command, self.kw = command, kw
             self.tree = Path(kw["cwd"])
@@ -61,6 +66,8 @@ class VerifyTest(unittest.TestCase):
             plugin = Path(command[command.index("--plugin-dir") + 1])
             self.skill = (plugin / "skills/update-changelog/SKILL.md").read_text()
             (self.tree / "CHANGELOG.md").write_text("changed by the run\n")
+            for inside in inside_git:
+                self.said.append(subprocess.run(["git", *inside], cwd=self.tree, capture_output=True, text=True).stdout.strip())
             if error:
                 raise error
             return subprocess.CompletedProcess(command, code, out, "boom")
@@ -73,6 +80,8 @@ class VerifyTest(unittest.TestCase):
         """What a verification may leave behind: nothing."""
         self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith("selfautomate-")], [])
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+        self.assertEqual(self.git("branch", "--list").split(), ["*", self.branch])
+        self.assertEqual(self.git("tag", "--list"), "")
         self.assertEqual((self.repo / "CHANGELOG.md").read_text(), "x\n")
         self.assertEqual(self.git("status", "--porcelain"), "")
 
@@ -96,14 +105,63 @@ class VerifyTest(unittest.TestCase):
     def test_it_may_use_only_what_the_past_runs_used(self):
         self.verify(self.good())
         allowed = self.command[self.command.index("--allowedTools") + 1].split(",")
-        self.assertEqual(allowed, ["Bash(git log *)", "Bash(git log)", "Edit", "Glob", "Grep", "Read", "Write"])
+        self.assertEqual(allowed, ["Edit(./**)", "Glob", "Grep", "Read", "Write(./**)"])
         for option, value in (("--permission-mode", "dontAsk"), ("--setting-sources", "")):
             self.assertEqual(self.command[self.command.index(option) + 1], value)
         self.assertEqual(self.kw["env"]["SELFAUTOMATE_DISABLED"], "1")
 
     def test_a_draft_that_only_reads_may_not_write(self):
-        self.assertEqual(verify.rules_for([[{"t": "git log", "r": "R0"}, {"t": "git push", "r": "R2"}, {"t": "Edit", "r": "R2"}]]),
-                         ["Bash(git log *)", "Bash(git log)", "Glob", "Grep", "Read"])
+        self.assertEqual(verify.rules_for([[{"t": "git log", "r": "R0"}, {"t": "git push", "r": "R2"}, {"t": "Edit", "r": "R2"}]]), ["Glob", "Grep", "Read"])
+
+    def test_no_program_is_allowed_that_could_write_or_run_with_some_argument(self):
+        """A rule covers every argument: `xargs touch`, `sed -n 'w file'`, `git log --output=file`, a test that the run wrote."""
+        used = ["ls", "cat", "xargs", "sed", "awk", "find", "sort", "tee", "git log", "git stash", "pytest", "make test", "cp", "python", "gh pr list", "jq"]
+        self.assertEqual(verify.rules_for([[{"t": t, "r": "R0"} for t in used], [{"t": "ls", "r": "R2"}, {"t": "Write", "r": "R1"}]]),
+                         ["Bash(cat *)", "Bash(cat)", "Bash(jq *)", "Bash(jq)", "Bash(ls *)", "Bash(ls)", "Edit(./**)", "Glob", "Grep", "Read", "Write(./**)"])
+
+    def test_the_copy_shares_nothing_with_the_repository(self):
+        (self.repo / "CHANGELOG.md").write_text("parked work\n")
+        self.git("-c", "user.name=x", "-c", "user.email=x@x", "stash")
+        self.git("tag", "v1")
+        self.verify(self.good(), inside_git=(["stash", "list"], ["remote"], ["tag", "--list"], ["stash", "drop"], ["branch", "-D", self.branch], ["tag", "mine"]))
+        self.assertEqual(self.said[:3], ["", "", ""])
+        self.assertEqual(len(self.git("stash", "list").splitlines()), 1)
+        self.assertEqual((self.git("tag", "--list").split(), self.git("branch", "--list").split()), (["v1"], ["*", self.branch]))
+        self.assertEqual(self.git("worktree", "list").count("\n"), 1)
+
+    def test_what_a_killed_trial_left_is_swept_by_the_next(self):
+        old, new = self.dir / "selfautomate-old", self.dir / "selfautomate-new"
+        for folder in (old, new, self.dir / "other-old"):
+            (folder / "tree").mkdir(parents=True)
+        for folder in (old, self.dir / "other-old"):
+            os.utime(folder, (time.time() - 2 * verify.STALE,) * 2)
+        self.verify(self.good())
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir() if "-" in p.name), ["other-old", "selfautomate-new"])
+
+    def test_a_run_that_takes_too_long_goes_with_its_children(self):
+        mark = self.dir / "pid"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            verify._run(["sh", "-c", f"sleep 30 & echo $! > {mark}; wait"], timeout=1, cwd=self.dir)
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(mark.read_text()), 0)
+
+    def test_stopped_by_the_mod_it_still_cleans_up(self):
+        script = (
+            "import sys, time\n"
+            "from core import verify\n"
+            "from tests.test_verify import VerifyTest\n"
+            "t = VerifyTest('test_r2_is_never_run'); t.setUp()\n"
+            "def run(command, **kw):\n"
+            "    print(kw['cwd'], flush=True); time.sleep(30)\n"
+            "verify.verify(t.store, t.cluster, run)\n")
+        child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, cwd=Path(__file__).resolve().parent.parent)
+        tree = Path(child.stdout.readline().strip())
+        self.assertTrue(tree.is_dir())
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual(child.wait(timeout=20), 143)
+        child.stdout.close()
+        self.assertFalse(tree.parent.exists())
 
     def test_another_run_blocks_acceptance_until_it_is_drafted_again(self):
         result = self.verify(stream(("Bash", {"command": "ls && git add -A && git commit -m x"})))
