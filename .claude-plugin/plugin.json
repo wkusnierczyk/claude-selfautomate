@@ -44,6 +44,14 @@
       "title": "Run a matching read-only command without asking",
       "description": "When a request you type matches one of your commands closely, and the command only reads, run it in the request's place and say so. Every other match is offered first.",
       "default": false
+    },
+    "show_at": {
+      "type": "number",
+      "title": "Least probability of a prediction",
+      "description": "A prediction below this probability is not shown, and does not count towards a command's track record.",
+      "default": 0.5,
+      "min": 0.2,
+      "max": 0.99
     }
   },
   "types": "./types/index.d.ts"

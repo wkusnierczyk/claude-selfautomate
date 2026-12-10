@@ -1,14 +1,16 @@
 """Which library command the person is about to need: layer 1, local, after every turn.
 
 The choice is closed: one of the library's commands, or none. Everything here is computed again from the stored turns
-each time, so there is no trained state to go stale or to be tampered with.
+each time, so there is no trained state to go stale or to be tampered with. What is logged is the outcome.
 """
 import json
 import math
 import re
 from collections import Counter, defaultdict, namedtuple
 
-from core import library
+from core import config as settings
+from core import library, match
+from core.store import Store
 
 NONE = 0                  # "none of them": no command has this id
 START, OTHER = "start", "other"
@@ -132,6 +134,7 @@ class Model:
         self.weights = list(self.PRIOR)
         self.turns = 0
         self.with_trigger, self.with_outcome, self.with_both = Counter(), Counter(), Counter()
+        self.guesses, self.calibrated = [], lambda p: p
 
     def _evidence(self, trigger, outcome):
         """How much more often this trigger is there before this outcome than before any: a log ratio, bounded."""
@@ -175,22 +178,33 @@ class Model:
 
 
 def fit(commands, found):
-    """(the model after every finished step, {session: (event, symbol before)} of each session's last turn)."""
-    model, began, last = Model(commands), {}, {}
+    """(the model after every finished step, {session: (event, symbol before, session's start)} of each last turn).
+
+    On the way each turn's best guess is kept with whether it came true. They calibrate the model: past turns are
+    outcomes too, so its numbers are honest from the first day rather than after weeks of logging.
+    """
+    model, began, last, guesses = Model(commands), {}, {}, []
     known = set(commands)
     for e, before, after in steps(found):
         began.setdefault(e.session, e.ts)
         if after is None:
             last[e.session] = (e, before, began[e.session])
-        else:
-            model.learn(e.repo, before, e.symbol, triggers(e.turn, began[e.session]), after.symbol if after.symbol in known else NONE)
+            continue
+        noticed, outcome = triggers(e.turn, began[e.session]), after.symbol if after.symbol in known else NONE
+        if commands:
+            top = model.rank(e.repo, before, e.symbol, noticed)[0]
+            guesses.append((e, top[0], top[1], outcome))
+        model.learn(e.repo, before, e.symbol, noticed, outcome)
+    model.guesses = guesses
+    model.calibrated = calibration([(p, c == outcome) for _, c, p, outcome in guesses[-1000:]])
     return model, last
 
 
 def calibration(pairs):
     """Platt scaling from (probability given, whether it came true): returns a function from raw to calibrated.
 
-    With few outcomes it stays near the identity, which is the prior; with none it is the identity.
+    With few outcomes it stays near the identity, which is the prior. However sure the model is, the result is never
+    surer than its successes so far allow: after k of them at most (k + 1) / (k + 2), the rule of succession.
     """
     data = [(_logit(p), 1.0 if right else 0.0) for p, right in pairs]
     slope, shift, pull = 1.0, 0.0, 4.0
@@ -208,7 +222,9 @@ def calibration(pairs):
         if abs(step0) + abs(step1) < 1e-6:
             break
     slope = max(0.0, slope)  # a likelier guess is never made less likely than another
-    return lambda p: _sigmoid(slope * _logit(p) + shift)
+    successes = sum(y for _, y in data)
+    most = (successes + 1) / (successes + 2)
+    return lambda p: min(most, _sigmoid(slope * _logit(p) + shift))
 
 
 def _logit(p):
@@ -218,3 +234,136 @@ def _logit(p):
 
 def _sigmoid(x):
     return 1 / (1 + math.exp(-max(-30.0, min(30.0, x))))
+
+
+# How a prediction came out. The first two were right: in the second the person typed the request in other words, so
+# what failed was the showing, not the model.
+ACCEPTED, TYPED, IGNORED = "accepted", "typed", "ignored"
+RIGHT = (ACCEPTED, TYPED)
+
+
+def resolve(store, commands, found):
+    """Gives every open prediction whose session went on its outcome."""
+    waiting = {r["turn_id"]: r for r in store.all("SELECT id, turn_id, cmd_id FROM predictions WHERE outcome=''")}
+    if not waiting:
+        return
+    for e, _, after in steps(found):
+        row = waiting.get(e.id)
+        if row is None or after is None:
+            continue
+        outcome = IGNORED
+        if after.symbol == row["cmd_id"]:
+            outcome = ACCEPTED if after.turn["cmd"] else TYPED
+        elif not after.turn["cmd"]:
+            # The cluster decides by wording and actions; the command's own template may know the request all the same.
+            same = match.find(store, after.turn["prompt"], after.repo)
+            if same and same["id"] == row["cmd_id"]:
+                outcome = TYPED
+        store.run("UPDATE predictions SET outcome=? WHERE id=?", outcome, row["id"])
+
+
+def after_turn(store, session, shown_as="shadow"):
+    """Resolves what can be, predicts from the session's last turn, and logs it. Returns the prediction or None."""
+    commands = library.active(store)
+    if not commands:
+        return None
+    found = events(store, commands)
+    with store.write():
+        resolve(store, commands, found)
+        model, last = fit([c["id"] for c in commands], found)
+        if session not in last:
+            return None
+        e, before, began = last[session]
+        here = {c["id"] for c in commands if c["scope"] != library.PROJECT or c["repo"] == e.repo}
+        ranked = [(c, model.calibrated(p), why) for c, p, why in model.rank(e.repo, before, e.symbol, triggers(e.turn, began)) if c in here]
+        if not ranked:
+            return None
+        command, p, why = ranked[0]
+        # A turn read again while it was still going is predicted from again; one already resolved is left as it is.
+        store.run("DELETE FROM predictions WHERE turn_id=? AND outcome=''", e.id)
+        if store.one("SELECT 1 FROM predictions WHERE turn_id=?", e.id):
+            return None
+        row = store.run("INSERT INTO predictions(ts, session, repo, turn_id, cmd_id, p, layer, shown_as, reason) VALUES(?,?,?,?,?,?,1,?,?)",
+                        e.ts, session, e.repo, e.id, command, p, shown_as, why)
+    return {"id": row.lastrowid, "command": command, "p": round(p, 3), "reason": why, "layer": 1, "turn": e.id,
+            "others": [(c, round(q, 3)) for c, q, _ in ranked[1:4]]}
+
+
+def track_record(store, command_id, repo, show_at):
+    """(predictions that were likely enough to show, how many came true) of a command in one repository."""
+    row = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(outcome IN (?,?)),0) AS k FROM predictions "
+                    "WHERE cmd_id=? AND repo=? AND layer=1 AND outcome<>'' AND p>=?", *RIGHT, command_id, repo, show_at)
+    return row["n"], row["k"]
+
+
+def measure(rows, show_at):
+    """Precision of what would be shown, how often anything would be, and the Brier score of every guess.
+
+    `rows`: (probability, came true).
+    """
+    shown = [right for p, right in rows if p >= show_at]
+    return {"predictions": len(rows), "shown": len(shown), "right": sum(shown),
+            "precision": round(sum(shown) / len(shown), 3) if shown else None,
+            "coverage": round(len(shown) / len(rows), 3) if rows else None,
+            "brier": round(sum((p - right) ** 2 for p, right in rows) / len(rows), 4) if rows else None}
+
+
+def backtest(store, commands):
+    """[(event, command, probability, outcome)]: what layer 1 would have said after each past turn.
+
+    Each guess is calibrated with the guesses before it only, so this is what a person would have seen at the time.
+    """
+    model, _ = fit([c["id"] for c in commands], events(store, commands))
+    out, fixed = [], calibration([])
+    for n, (e, c, p, outcome) in enumerate(model.guesses):
+        if n % 100 == 0:
+            fixed = calibration([(q, d == o) for _, d, q, o in model.guesses[max(0, n - 1000):n]])
+        out.append((e, c, fixed(p), outcome))
+    return out
+
+
+def stats(store, show_at):
+    commands = library.active(store)
+    names = {c["id"]: c["name"] for c in commands}
+    logged = store.all("SELECT * FROM predictions WHERE outcome<>'' AND layer=1 ORDER BY ts")
+    by = defaultdict(list)
+    for r in logged:
+        by[r["cmd_id"], r["repo"]].append((r["p"], r["outcome"] in RIGHT))
+    past = backtest(store, commands) if commands else []
+    return {
+        "show_at": show_at, "logged": measure([(r["p"], r["outcome"] in RIGHT) for r in logged], show_at),
+        "missed_by_showing": sum(r["outcome"] == TYPED and r["p"] >= show_at for r in logged),
+        "commands": [{"command": names.get(c, f"removed ({c})"), "repo": repo, **measure(rows, show_at)} for (c, repo), rows in sorted(by.items(), key=str)],
+        "backtest": {**measure([(p, c == o) for _, c, p, o in past], show_at), "next_was_a_command": sum(o != NONE for *_, o in past)}}
+
+
+def describe(s):
+    def line(m):
+        if not m["predictions"]:
+            return "nothing yet"
+        if not m["shown"]:
+            return f"{m['predictions']} guesses, none likely enough to show; Brier score {m['brier']}"
+        return f"{m['shown']} of {m['predictions']} guesses likely enough to show, {m['right']} right (precision {m['precision']:.2f}); Brier score {m['brier']}"
+
+    out = [f"Predictions of at least {s['show_at']:g} count as shown.", "", f"Logged: {line(s['logged'])}"]
+    if s["missed_by_showing"]:
+        out.append(f"  {s['missed_by_showing']} of them you typed in other words.")
+    out += [f"  {c['command']} in {c['repo'].rsplit('/', 1)[-1]}: {line(c)}" for c in s["commands"]]
+    b = s["backtest"]
+    out += ["", f"On your past turns it would have made: {line(b)}"]
+    if b["predictions"]:
+        out.append(f"  One of your commands came next after {b['next_was_a_command']} of those {b['predictions']} turns.")
+    return "\n".join(out)
+
+
+def add_arguments(sub):
+    p = sub.add_parser("stats", help="how good the predictions are: those logged, and those it would have made on past turns")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(run=_run)
+
+
+def _run(args):
+    with Store() as store:
+        s = stats(store, settings.load()["show_at"])
+    print(json.dumps(s, indent=2) if args.json else describe(s))
+    return 0

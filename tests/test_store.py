@@ -117,12 +117,18 @@ class StoreTest(unittest.TestCase):
         store = self.open()
         put(store, 1)
         fresh = {r["name"]: r["sql"] for r in store.all("SELECT name, sql FROM sqlite_master WHERE type='table'")}
+        indexes = {r["name"] for r in store.all("SELECT name FROM sqlite_master WHERE type='index'")}
+        columns = [r["name"] for r in store.all("PRAGMA table_info(predictions)")]
         store.run("DROP TABLE drafts")
+        store.run("DROP INDEX predictions_turn")
+        store.run("ALTER TABLE predictions DROP COLUMN reason")
         store.run("PRAGMA user_version=1")
         store.close()
         with Store(self.path) as again:
             self.assertEqual(again.one("SELECT COUNT(*) FROM turns")[0], 1)
             self.assertEqual({r["name"] for r in again.all("SELECT name FROM sqlite_master WHERE type='table'")}, set(fresh))
+            self.assertEqual({r["name"] for r in again.all("SELECT name FROM sqlite_master WHERE type='index'")}, indexes)
+            self.assertEqual([r["name"] for r in again.all("PRAGMA table_info(predictions)")], columns)
 
     def test_a_newer_store_is_refused(self):
         self.open()
