@@ -9,7 +9,7 @@ import re
 from collections import Counter, defaultdict, namedtuple
 
 from core import config as settings
-from core import library, match
+from core import library, match, policy
 from core.store import Store
 
 NONE = 0                  # "none of them": no command has this id
@@ -177,11 +177,12 @@ class Model:
         return sorted(out, key=lambda x: (-x[1], x[0]))
 
 
-def fit(commands, found):
+def fit(commands, found, not_habits=frozenset()):
     """(the model after every finished step, {session: (event, symbol before, session's start)} of each last turn).
 
     On the way each turn's best guess is kept with whether it came true. They calibrate the model: past turns are
     outcomes too, so its numbers are honest from the first day rather than after weeks of logging.
+    `not_habits`: turns whose next one the plugin itself brought about, from which nothing is learnt.
     """
     model, began, last, guesses = Model(commands), {}, {}, []
     known = set(commands)
@@ -189,6 +190,8 @@ def fit(commands, found):
         began.setdefault(e.session, e.ts)
         if after is None:
             last[e.session] = (e, before, began[e.session])
+            continue
+        if e.id in not_habits:
             continue
         noticed, outcome = triggers(e.turn, began[e.session]), after.symbol if after.symbol in known else NONE
         if commands:
@@ -240,11 +243,14 @@ def _sigmoid(x):
 # what failed was the showing, not the model.
 ACCEPTED, TYPED, IGNORED = "accepted", "typed", "ignored"
 RIGHT = (ACCEPTED, TYPED)
+# Of one that ran by itself: whether the person let the result stand. Neither counts for or against the model, which
+# would otherwise prove itself right by acting.
+RAN, REJECTED = "ran", "rejected"
 
 
 def resolve(store, commands, found):
     """Gives every open prediction whose session went on its outcome."""
-    waiting = {r["turn_id"]: r for r in store.all("SELECT id, turn_id, cmd_id FROM predictions WHERE outcome=''")}
+    waiting = {r["turn_id"]: r for r in store.all("SELECT id, turn_id, cmd_id FROM predictions WHERE outcome='' AND ran=0")}
     if not waiting:
         return
     for e, _, after in steps(found):
@@ -262,6 +268,35 @@ def resolve(store, commands, found):
         store.run("UPDATE predictions SET outcome=? WHERE id=?", outcome, row["id"])
 
 
+def judge_runs(store, found):
+    """Demotes a command whose run by itself the person interrupted or corrected in the next turn."""
+    waiting = {r["turn_id"]: r for r in store.all("SELECT id, turn_id, cmd_id, outcome FROM predictions WHERE ran>0 AND outcome IN ('',?)", RAN)}
+    for e, _, after in steps(found) if waiting else ():
+        row = waiting.get(e.id)
+        if row is None or after is None:
+            continue
+        if after.symbol == row["cmd_id"] and after.turn["corrected"]:
+            reject(store, row["id"], "you corrected what it did")
+        elif not row["outcome"]:
+            store.run("UPDATE predictions SET outcome=? WHERE id=?", RAN, row["id"])
+
+
+def reject(store, prediction, why):
+    """The person turned down a run, before it began or after. One is enough to demote the command."""
+    with store.write():
+        row = store.one("SELECT * FROM predictions WHERE id=?", prediction)
+        if not row or row["outcome"] not in ("", RAN) or row["shown_as"] not in (policy.COUNTDOWN, policy.IMMEDIATE):
+            return False
+        store.run("UPDATE predictions SET outcome=? WHERE id=?", REJECTED, prediction)
+        library.demote(store, row["cmd_id"], why)
+    return True
+
+
+def own_runs(store):
+    """The turns after which a command ran by itself: what came next there was the plugin's doing, not a habit."""
+    return {r["turn_id"] for r in store.all("SELECT turn_id FROM predictions WHERE ran>0")}
+
+
 def after_turn(store, session, shown_as="shadow"):
     """Resolves what can be, predicts from the session's last turn, and logs it. Returns the prediction or None."""
     commands = library.active(store)
@@ -270,8 +305,9 @@ def after_turn(store, session, shown_as="shadow"):
     found = events(store, commands)
     with store.write():
         resolve(store, commands, found)
+        judge_runs(store, found)
     library.review_risk(store, found)
-    model, last = fit([c["id"] for c in commands], found)  # the slow part, with the store free for other sessions
+    model, last = fit([c["id"] for c in commands], found, own_runs(store))  # the slow part, with the store free for other sessions
     if session not in last:
         return None
     e, before, began = last[session]
@@ -297,7 +333,7 @@ def track_record(store, command_id, repo, show_at, since=0.0):
     `since`: an edit or a demotion starts the record over.
     """
     row = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(outcome IN (?,?)),0) AS k FROM predictions "
-                    "WHERE cmd_id=? AND repo=? AND layer=1 AND outcome<>'' AND p>=? AND ts>=?", *RIGHT, command_id, repo, show_at, since)
+                    "WHERE cmd_id=? AND repo=? AND layer=1 AND outcome<>'' AND ran=0 AND outcome<>'rejected' AND p>=? AND ts>=?", *RIGHT, command_id, repo, show_at, since)
     return row["n"], row["k"]
 
 
@@ -318,7 +354,7 @@ def backtest(store, commands):
 
     Each guess is calibrated with the guesses before it only, so this is what a person would have seen at the time.
     """
-    model, _ = fit([c["id"] for c in commands], events(store, commands))
+    model, _ = fit([c["id"] for c in commands], events(store, commands), own_runs(store))
     out, fixed = [], calibration([])
     for n, (e, c, p, outcome) in enumerate(model.guesses):
         if n % 100 == 0:
@@ -330,12 +366,14 @@ def backtest(store, commands):
 def stats(store, show_at):
     commands = library.active(store)
     names = {c["id"]: c["name"] for c in commands}
-    logged = store.all("SELECT * FROM predictions WHERE outcome<>'' AND layer=1 ORDER BY ts")
+    logged = store.all("SELECT * FROM predictions WHERE outcome<>'' AND layer=1 AND ran=0 AND outcome<>'rejected' ORDER BY ts")
     by = defaultdict(list)
     for r in logged:
         by[r["cmd_id"], r["repo"]].append((r["p"], r["outcome"] in RIGHT))
     past = backtest(store, commands) if commands else []
+    own = {r["outcome"]: r["n"] for r in store.all("SELECT outcome, COUNT(*) AS n FROM predictions WHERE ran>0 OR outcome='rejected' GROUP BY outcome")}
     return {
+        "ran_by_itself": sum(own.values()), "rejected": own.get(REJECTED, 0),
         "show_at": show_at, "logged": measure([(r["p"], r["outcome"] in RIGHT) for r in logged], show_at),
         "missed_by_showing": sum(r["outcome"] == TYPED and r["p"] >= show_at for r in logged),
         "commands": [{"command": names.get(c, f"removed ({c})"), "repo": repo, **measure(rows, show_at)} for (c, repo), rows in sorted(by.items(), key=str)],
@@ -354,6 +392,8 @@ def describe(s):
     if s["missed_by_showing"]:
         out.append(f"  {s['missed_by_showing']} of them you typed in other words.")
     out += [f"  {c['command']} in {c['repo'].rsplit('/', 1)[-1]}: {line(c)}" for c in s["commands"]]
+    if s["ran_by_itself"]:
+        out += ["", f"Runs by itself, cancelled ones included: {s['ran_by_itself']}, of which you turned down {s['rejected']}."]
     b = s["backtest"]
     out += ["", f"On your past turns it would have made: {line(b)}"]
     if b["predictions"]:

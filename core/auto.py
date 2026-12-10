@@ -7,7 +7,7 @@ import os
 import time
 
 from core import config as settings
-from core import library, policy
+from core import library, policy, predict
 from core.library import Refused
 from core.store import Store
 
@@ -15,6 +15,7 @@ from core.store import Store
 # Any other, and any unknown one, counts as bypassed.
 GUARDED_MODES = frozenset({"default", "manual", "plan", "acceptEdits", "auto", "dontAsk"})
 PERSON = "person"
+WHY = {"cancelled": "you cancelled it", "interrupted": "you interrupted it"}
 STALE = 15 * 60  # seconds after which a prediction says nothing about now
 
 
@@ -108,6 +109,10 @@ def add_arguments(sub):
     p.add_argument("--mode", default="", help="the session's permission mode")
     p.add_argument("--by", default="", help="who started the turn that led here: person or auto")
     p.set_defaults(run=library.answering(lambda store, a: confirm(store, a.prediction, a.repo, a.mode, a.by, settings.load())))
+    p = sub.add_parser("reject", help="the person turned down a run by itself: its command goes back to prefill")
+    p.add_argument("prediction", type=int)
+    p.add_argument("why", choices=tuple(WHY))
+    p.set_defaults(run=library.answering(lambda store, a: {"demoted": predict.reject(store, a.prediction, WHY[a.why])}))
 
 
 def _auto(args):

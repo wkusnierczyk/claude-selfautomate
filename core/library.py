@@ -310,6 +310,15 @@ def review_risk(store, found):
                 notify(store, f"{command['name']} is now {worst}, because a run used {by}. At most {LEVEL_NAMES[policy.cap(worst)]} from here on.")
 
 
+def demote(store, command_id, why):
+    """Ends auto mode for a command: prefill at most, no opt-in, and a track record that starts over. Tells the person."""
+    command = get(store, command_id)
+    with store.write():
+        store.run("UPDATE commands SET level=MIN(level, ?), opted_in=0 WHERE id=?", L2, command_id)
+        set_record(store, command_id, demoted=time.time())
+        notify(store, f"{command['name']} no longer runs by itself: {why}. It is at prefill, and has to earn auto mode again.")
+
+
 def notify(store, text):
     """Something the person should hear of, kept until the next turn can show it."""
     with store.write():
