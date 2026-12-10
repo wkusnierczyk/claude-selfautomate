@@ -106,7 +106,7 @@ def build(found, words=None):
         title, about = inert(" ".join(re.sub(r"[{}]", "", asks).split()), 80), asks
         title = title[:1].upper() + title[1:]
         steps = ["Do what the request says. Past runs mostly used, in this order: " + ", ".join(
-            f"`{t}`" for t in (re.sub(r"[`$!]", "", u) for u in found["usual"][:10])) + "."] if found["usual"] else []
+            f"`{t}`" for t in (inert(re.sub(r"[`$!]", "", u), 80) for u in found["usual"][:10])) + "."] if found["usual"] else []
         notes = [f"Past runs were corrected with: “{inert(' '.join(c.split()), 200)}”" for c in found["corrections"][:5]]
     description = f"{about.rstrip('.')}. Use when the user asks, for example: " + "; ".join(f"“{s}”" for s in samples)
     meta = {"description": _one_line(description, MAX_DESCRIPTION)}

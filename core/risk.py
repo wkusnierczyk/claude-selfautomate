@@ -21,6 +21,7 @@ ORDER = {R0: 0, R1: 1, R2: 2}
 VARIABLE = "a variable set"        # the name of a command that only assigns
 LIBRARY = "selfautomate-library"   # the plugin the accepted commands are in
 
+_NAME = re.compile(r"[\w:.-]{1,80}")  # what the name of a tool or a skill may look like
 _READ_TOOLS = {"Read", "Grep", "Glob", "LS", "NotebookRead", "TodoRead", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList",
                "TaskGet", "TaskOutput", "BashOutput", "ToolSearch", "WebSearch", "WebFetch", "AskUserQuestion", "EnterPlanMode",
                "ExitPlanMode", "ListMcpResourcesTool"}
@@ -110,8 +111,11 @@ def classify(tool, tool_input, cwd, root):
     if tool == "Skill":
         # Loading a skill only puts its text before the model. What it then does follows in the same trace and is judged
         # there. That holds for the library's own skills; another's may run elsewhere, as a fork does.
+        # The name is text from a transcript and ends up in drafts: only what a name can be is kept.
         name = str(tool_input.get("skill", "")).lstrip("/")
-        return [(f"Skill:{name}", R0 if name.startswith(LIBRARY + ":") else R2)]
+        if re.fullmatch(LIBRARY + r":[a-z0-9][a-z0-9-]{0,63}", name):
+            return [(f"Skill:{name}", R0)]
+        return [(f"Skill:{name}" if _NAME.fullmatch(name) else "Skill", R2)]
     if tool in _READ_TOOLS:
         return [(tool, R0)]
     if tool in _WRITE_TOOLS:
@@ -120,7 +124,7 @@ def classify(tool, tool_input, cwd, root):
             return [(tool, R1 if isinstance(path, str) and _Place(cwd, root).holds(path) else R2)]
         except ValueError:
             return [(tool, R2)]
-    return [(tool, R2)]
+    return [(tool if _NAME.fullmatch(tool) else "?", R2)]
 
 
 def _write(target, dynamic, place):

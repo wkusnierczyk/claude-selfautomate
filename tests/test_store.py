@@ -134,14 +134,23 @@ class StoreTest(unittest.TestCase):
             self.assertEqual([r["name"] for r in again.all("PRAGMA table_info(predictions)")], columns)
 
     def test_verdicts_of_the_old_way_do_not_stand(self):
+        for version in (4, 6):
+            with self.subTest(version):
+                for suffix in ("", "-wal", "-shm"):
+                    if os.path.exists(self.path + suffix):
+                        os.remove(self.path + suffix)
+                self.verdicts_fall(version)
+
+    def verdicts_fall(self, version):
         store = self.open()
         turn = Turn(id="t", session="s", ts=0.0, kind="request", prompt="x", trace=[{"t": "gh api", "r": "R0"}, {"t": "Edit", "r": "R1", "e": 1}])
         with store.write():
             store.put_turn(turn, normalise("x"), "[]", ["x"])
             store.run("INSERT INTO commands(name, scope, path, risk, level, opted_in, status, sidecar_json) VALUES('x','user','/x','R0',4,1,'active','{\"a\": 1}')")
             store.run("INSERT INTO transcripts VALUES('/t', 5, '', 9)")
-        store.run("ALTER TABLE clusters DROP COLUMN by_wording")
-        store.run("PRAGMA user_version=4")
+        if version < 5:
+            store.run("ALTER TABLE clusters DROP COLUMN by_wording")
+        store.run(f"PRAGMA user_version={version}")
         store.close()
         with Store(self.path) as again:
             self.assertEqual(json.loads(again.one("SELECT trace_json FROM turns")[0]), [{"t": "gh api", "r": "R2"}, {"t": "Edit", "r": "R2", "e": 1}])
