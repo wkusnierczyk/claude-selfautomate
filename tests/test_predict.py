@@ -1,4 +1,6 @@
+import json
 import os
+import random
 import tempfile
 import unittest
 from unittest import mock
@@ -6,7 +8,7 @@ from unittest import mock
 from core import config, library, predict
 from core.capture import Turn
 from core.cluster import DAY, Miner
-from core.predict import NONE, OTHER, START, Sequence
+from core.predict import NONE, OTHER, START, Event, Model, Sequence
 from core.store import Store
 
 
@@ -102,6 +104,94 @@ class SequenceTest(unittest.TestCase):
             self.s.learn("/r", START, "k1", 1)
             self.s.learn("/q", START, "k1", 2)
         self.assertGreater(self.s.probabilities("/q", START, "k1")[2], 0.8)
+
+
+def synthetic(n, seed, rule=0.8):
+    """Sessions in which command 1 follows `git tag` four times in five, and otherwise hardly ever."""
+    rng, out, ts = random.Random(seed), [], 0.0
+    for session in range(n):
+        ts += DAY
+        due = False
+        for k in range(6):
+            ts += 60
+            symbol = 1 if due else rng.choice(["k1", "k2", OTHER])
+            tagged = rng.random() < 0.3
+            trace = ["git tag"] if tagged else [rng.choice(["Edit", "git commit", "npm test"])]
+            turn = {"trace_sig": json.dumps(trace), "trace_json": json.dumps([{"t": t} for t in trace]), "branch": "main",
+                    "files_json": "[]", "ts": ts}
+            out.append(Event(f"{session}.{k}", f"s{session}", "/r", ts, symbol, turn))
+            due = rng.random() < (rule if tagged else 0.03)
+    return out
+
+
+class ModelTest(unittest.TestCase):
+    def test_it_learns_a_rule_it_was_not_told(self):
+        model, _ = predict.fit([1, 2], synthetic(80, 1))
+        after_tag = model.rank("/r", "k1", "k2", ["after git tag", "on a branch like main", "early in a session"])
+        otherwise = model.rank("/r", "k1", "k2", ["after Edit", "on a branch like main", "early in a session"])
+        self.assertEqual((after_tag[0][0], after_tag[0][2]), (1, "after git tag"))
+        self.assertGreater(after_tag[0][1], 0.6)
+        self.assertLess(otherwise[0][1], 0.2)
+
+    def test_it_is_calibrated_on_turns_it_has_not_seen(self):
+        model, _ = predict.fit([1, 2], synthetic(150, 2))
+        seen, started = [], {}
+        for e, before, after in predict.steps(synthetic(300, 3)):
+            started.setdefault(e.session, e.ts)
+            if after is not None:
+                top = model.rank(e.repo, before, e.symbol, predict.triggers(e.turn, started[e.session]))[0]
+                seen.append((top[1], after.symbol == top[0]))
+        error = 0.0
+        for low in (0, 0.2, 0.4, 0.6, 0.8):
+            part = [(p, y) for p, y in seen if low <= p < low + 0.2 or low == 0.8 and p == 1]
+            if part:
+                error += abs(sum(p for p, _ in part) - sum(y for _, y in part)) / len(seen)
+        self.assertLess(error, 0.08)
+
+    def test_the_probabilities_sum_to_one_however_odd_the_input(self):
+        model, _ = predict.fit([1, 2, 3], synthetic(30, 4))
+        for found in ([], ["never seen"], ["after git tag"] * 8):
+            p = model._probabilities(model._features("/new", START, OTHER, found))
+            self.assertAlmostEqual(sum(p.values()), 1)
+            self.assertTrue(all(0 <= x <= 1 for x in p.values()))
+
+    def test_with_no_history_it_expects_nothing(self):
+        model, last = predict.fit([1], [])
+        self.assertEqual(last, {})
+        self.assertLess(model.rank("/r", START, OTHER, ["after git tag"])[0][1], 0.2)
+        self.assertEqual(Model([]).rank("/r", START, OTHER, []), [])
+
+    def test_the_last_turn_of_each_session_is_where_it_predicts_from(self):
+        _, last = predict.fit([1], synthetic(3, 5))
+        self.assertEqual({s: e.id for s, (e, _, _) in last.items()}, {"s0": "0.5", "s1": "1.5", "s2": "2.5"})
+
+
+class CalibrationTest(unittest.TestCase):
+    def test_with_nothing_to_go_on_it_changes_nothing(self):
+        same = predict.calibration([])
+        for p in (0.01, 0.5, 0.97):
+            self.assertAlmostEqual(same(p), p, places=5)
+
+    def test_overconfidence_is_taken_down(self):
+        fixed = predict.calibration([(0.9, n % 2 == 0) for n in range(200)])
+        self.assertAlmostEqual(fixed(0.9), 0.5, delta=0.05)
+
+    def test_a_few_outcomes_move_it_a_little(self):
+        self.assertGreater(predict.calibration([(0.9, False)])(0.9), 0.6)
+
+    def test_order_is_kept(self):
+        worse = predict.calibration([(0.9, False), (0.1, True)] * 100)
+        self.assertLessEqual(worse(0.2), worse(0.8))
+
+
+class TriggerTest(unittest.TestCase):
+    def test_what_is_noticed(self):
+        turn = {"trace_sig": '["Edit", "npm test"]', "trace_json": '[{"t": "Edit"}, {"t": "npm test", "e": 1}]', "branch": "123-feature-x",
+                "files_json": '["docs/*.md", "src/**/*.py"]', "ts": 1000.0}
+        self.assertEqual(predict.triggers(turn, 900.0), ["after Edit", "after npm test", "after failing tests", "on a branch like N",
+                                                         "after writing *.md", "after writing *.py", "early in a session"])
+        self.assertIn("late in a long session", predict.triggers({**turn, "ts": 1e5}, 0.0))
+        self.assertIn("on a branch like dev-N.N.N", predict.triggers({**turn, "branch": "dev-0.4.0"}, 0.0))
 
 
 class PairsTest(History):
