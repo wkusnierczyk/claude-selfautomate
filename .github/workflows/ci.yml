@@ -1,4 +1,5 @@
 # Checks on every pull request and on every push to main and dev-*. Reads no secrets; read-only access.
+# macOS only on a push: its runners can be queued for long, and nothing reaches main without a push to a dev-* first.
 name: CI
 
 on:
@@ -20,10 +21,9 @@ jobs:
       matrix:
         include:
           # The oldest Python macOS still ships, and the newest.
-          - { os: ubuntu-24.04, python: '3.9' }
-          - { os: ubuntu-24.04, python: '3.14' }
-          - { os: macos-15, python: '3.13' }
-    runs-on: ${{ matrix.os }}
+          - { python: '3.9' }
+          - { python: '3.14' }
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,6 +32,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      - run: make test
+
+  macos:
+    if: github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
       - run: make test
 
   # The manifest and the mod, checked by Claude Code itself. Needs no account: neither command calls a model.
@@ -53,13 +66,17 @@ jobs:
   # The one check `main` requires: green only when every job above is.
   build:
     if: always()
-    needs: [core, plugin]
+    needs: [core, macos, plugin]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Every job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          EVENT: ${{ github.event_name }}
+          CORE: ${{ needs.core.result }}
+          PLUGIN: ${{ needs.plugin.result }}
+          MACOS: ${{ needs.macos.result }}
         run: |
-          echo "$RESULTS"
-          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+          echo "core $CORE, plugin $PLUGIN, macos $MACOS"
+          [ "$CORE" = success ] && [ "$PLUGIN" = success ]
+          [ "$MACOS" = success ] || { [ "$EVENT" = pull_request ] && [ "$MACOS" = skipped ]; }
