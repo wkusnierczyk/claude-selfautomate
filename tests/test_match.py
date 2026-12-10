@@ -47,6 +47,10 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(self.find("deploy!")["id"], self.deploy["id"])
         self.assertEqual(self.find("translate the strings to brazilian portuguese")["args"], ["brazilian portuguese"])
 
+    def test_a_request_always_typed_the_same_way(self):
+        backup = self.command(["back up the photos"] * 3, trace=("rsync",), risk="R2")
+        self.assertEqual(self.find("back up the photos")["id"], backup["id"])
+
     def test_what_is_not_the_same_request(self):
         for prompt in [
                 "update the changelog for 3.1.0 and email the team", "update the changelog", "update the readme for 3.1.0",

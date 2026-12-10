@@ -56,6 +56,10 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(d["evidence"]["support"], 3)
         self.assertEqual(draft.stored(self.store, d["evidence"]["cluster"]), d)
 
+    def test_a_request_always_typed_the_same_way_is_its_own_template(self):
+        d = self.make(self.cluster(["deploy the site"] * 3))
+        self.assertEqual((d["template"]["text"], d["template"]["params"], d["samples"]), ("deploy the site", [], ["deploy the site"]))
+
     def test_only_reading_may_be_invoked_by_the_model(self):
         for trace, off in ([("gh pr list", "R0")], False), ([("Edit", "R1")], True), ([("git push", "R2")], True), ([("x", None)], True):
             meta, _ = frontmatter(self.make(self.cluster(["list my open pulls"] * 3, trace=trace))["text"])
@@ -99,7 +103,8 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(len(long["steps"]), draft.MAX_STEPS)
 
     def test_a_cluster_with_no_common_form_still_drafts(self):
-        d = draft.build({**draft.evidence(self.store, self.changelog()), "samples": ["deploy it now", "ship the new pages"]})
+        d = draft.build({**draft.evidence(self.store, self.changelog()), "samples": ["deploy it now", "ship the new pages"],
+                         "prompts": ["deploy it now", "ship the new pages"]})
         self.assertIsNone(d["template"])
         self.assertEqual(d["name"], "deploy")
         self.assertNotIn("arguments", frontmatter(d["text"])[0])
