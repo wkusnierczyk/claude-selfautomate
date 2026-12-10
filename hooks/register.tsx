@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 
 import { core, refresh } from './core'
-import { find, isRequest, isWanted, runInPlaceOf } from './offer'
+import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
 import { backfill, drawPane, PANE } from './pane'
 
 const USAGE = 'Usage: /selfautomate [status | backfill | replay]. Without a word it opens the panel.'
@@ -32,7 +32,13 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     const found = isRequest(e) ? await find($, options, e.text) : null
 
-    if (found === null || !(await isWanted($, found))) {
+    if (found === null) {
+      return next(e)
+    }
+
+    if (isUnasked(options, found)) {
+      $.ui.toast(`Ran ${found.invocation} for “${e.text.trim().slice(0, 60)}”`)
+    } else if (!(await isWanted($, found))) {
       return next(e)
     }
 

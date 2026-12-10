@@ -6,11 +6,13 @@ cover, a word that turns the request round, a question where the command's own r
 import json
 import sys
 
-from core import library, slots
+from core import config as settings
+from core import library, risk, slots
 from core.cluster import cosine, stem, vector
 from core.normalise import mask, normalise, words
 
 OFFER = 0.7        # least similarity to the command's own wording
+UNASKED = 0.9      # and least similarity to run a read-only command without asking, where the person turned that on
 LONGEST = 500      # characters; a longer prompt says more than a command covers
 # Words that change what is asked. One of them counts as covered only where the command's own requests use it.
 _TURNS = frozenset(stem(w) for w in """
@@ -25,8 +27,9 @@ def cues(template):
     return [p["key"] if not p["key"].startswith("_") else p["raw"].lower() for p in template["parts"] if "key" in p and (p["raw"] or not p["key"].startswith("_"))]
 
 
-def find(store, prompt, repo=""):
-    """The best command for a typed prompt: {"id", "name", "invocation", "args", "score", "risk"}, or None."""
+def find(store, prompt, repo="", config=None):
+    """The best command for a typed prompt: {"id", "name", "invocation", "args", "score", "risk", "unasked"}, or None."""
+    config = config or settings.load()
     if not prompt.strip() or len(prompt) > LONGEST or prompt.lstrip().startswith(("/", "!", "#", "@")) or mask(prompt) != prompt:
         return None
     normal = normalise(prompt)
@@ -49,7 +52,9 @@ def find(store, prompt, repo=""):
         score = cosine(vector(normal.text), vector(normalise(template.fill(args)).text))
         if score >= OFFER and (best is None or (score, len(args)) > (best["score"], len(best["args"]))):
             best = {"id": command["id"], "name": command["name"], "risk": command["risk"], "args": args, "score": round(score, 3),
-                    "invocation": library.invocation(command, args)}
+                    "invocation": library.invocation(command, args),
+                    # An edited command is no longer what its runs were, so nothing says that it only reads.
+                    "unasked": config["replace_unasked"] is True and command["risk"] == risk.R0 and score >= UNASKED and not command.get("edited")}
     return best
 
 
