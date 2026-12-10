@@ -82,10 +82,11 @@ class SnapshotTest(unittest.TestCase):
             self.assertEqual(store.one("SELECT COUNT(*) FROM turns")[0], 1)
         self.assertEqual(json.loads(self.run_cli("turn", "--transcript", "/nowhere")[1])["drafts"], [])
 
-    def test_in_shadow_mode_a_guess_is_logged_and_shown_nowhere(self):
+    def habit(self, risk="R1"):
+        """Transcripts in which a readme follows each changelog, and the last one ends after the changelog."""
         with Store() as store:
             for what in ("changelog", "readme"):
-                library.accept(store, self.fill(store, what), config=self.config)
+                library.accept(store, self.fill(store, what, risk), config=self.config)
         paths = []
         for n in range(8):
             t = Transcript(session=f"live{n}", start=f"2026-11-{n + 1:02}T10:00:00+00:00", cwd="/r")
@@ -93,7 +94,10 @@ class SnapshotTest(unittest.TestCase):
                 t.prompt(f"update the {what} for 3.{n}.0")
                 t.tool("Edit", file_path="/r/x.md")
             paths.append(t.write(os.path.join(self.dir, "p", f"{n}.jsonl")))
-        for path in paths:
+        return paths
+
+    def test_in_shadow_mode_a_guess_is_logged_and_shown_nowhere(self):
+        for path in self.habit():
             out = json.loads(self.run_cli("turn", "--transcript", path)[1])
             self.assertEqual(out["predicted"], [])
             self.assertEqual({k for k in out if "predict" in k or "guess" in k}, {"predicted"})
@@ -103,6 +107,20 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual((name, shown), ("update-readme", "shadow"))
         self.assertGreater(p, 0.5)
         self.assertNotIn("update-readme is next", self.run_cli("status")[1])
+
+    def test_when_shown_a_guess_does_what_the_policy_says(self):
+        show = {**self.config, "predictions": "show"}
+        paths = self.habit()
+        for level, action in ((0, None), (1, "suggest"), (2, "prefill"), (4, "prefill")):
+            with Store() as store:
+                store.run("UPDATE commands SET level=?, opted_in=1", level)
+            with mock.patch.dict(os.environ, {"SELFAUTOMATE_CONFIG": json.dumps(show)}):
+                for path in paths:
+                    found = json.loads(self.run_cli("turn", "--transcript", path)[1])["predicted"]
+            self.assertEqual([p["action"] for p in found], [action] if action else [], level)
+            with Store() as store:
+                shown = store.one("SELECT shown_as FROM predictions ORDER BY ts DESC LIMIT 1")[0]
+            self.assertEqual(shown, action or "shadow")
 
     def test_status_is_text(self):
         self.assertIn("backfill", self.run_cli("status")[1])

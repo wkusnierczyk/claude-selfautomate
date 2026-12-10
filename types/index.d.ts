@@ -31,10 +31,20 @@ export type Command = Row & {
   opted_in: boolean
 }
 
+export type Prediction = {
+  id: number
+  command: number
+  p: number
+  reason: string
+  layer: 1 | 2
+  /** What the policy lets it do at an idle prompt. */
+  action: 'suggest' | 'prefill'
+}
+
 export type Snapshot = {
   version: number
   at: number
-  predicted: never[]
+  predicted: Prediction[]
   library: Command[]
   drafts: Draft[]
   retired: Command[]
