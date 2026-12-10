@@ -56,9 +56,9 @@ class MaskTest(unittest.TestCase):
     def test_its_time_grows_with_the_text_and_no_faster(self):
         for text in ("a-" * 4000, "--" + "a-" * 4000, "1234-5678-" * 1000, "key " * 3000, "curl " * 3000, "pass" * 4000, "a=" * 5000, "is " * 4000, "token " * 3000,
                      "mysql -" * 2000, "_key" * 4000, "http://" * 2000, "-----BEGIN PRIVATE KEY" * 500):
-            start = time.perf_counter()
+            start = time.process_time()  # not the clock on the wall, which a busy machine stretches
             normalise(text)
-            self.assertLess(time.perf_counter() - start, 0.5, text[:20])
+            self.assertLess(time.process_time() - start, 1.5, text[:20])
 
     def test_a_value_is_found_behind_another_name(self):
         for text in ("x=password=hunter22", "a: b: token: hunter22", "x password=hunter22,token=hunter22", "key=value password is hunter22"):

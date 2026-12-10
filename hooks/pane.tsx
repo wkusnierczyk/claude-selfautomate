@@ -1,6 +1,6 @@
 import type { EngineInterface, PluginOptions } from 'claude-code'
 
-import type { Command, Draft } from '../types'
+import type { Command, Draft, Verified } from '../types'
 import { act, busy, core, fold, refresh, repository, view } from './core'
 
 export const PANE = 'selfautomate'
@@ -48,6 +48,7 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
             {details(d)}
             <Text dimColor>{d.source === 'model' ? 'Worded by the model. The file:' : 'From your prompts alone. The file:'}</Text>
             <Text>{d.text}</Text>
+            {d.verified && field('Trial run', tried(d.verified))}
             {!isBusy && (
               <Box columnGap={1} flexWrap="wrap">
                 <Button
@@ -76,6 +77,13 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
                     )
                   }
                 />
+                {d.source === 'model' && d.risk !== 'R2' && (
+                  <Button
+                    key={`verify:${key}`}
+                    label="Try it out"
+                    onPress={() => act($, options, ['verify', id], r => `Trial run: ${tried(r)}`, 600_000)}
+                  />
+                )}
                 <Button
                   key={`dismiss:${key}`}
                   label="Dismiss"
@@ -290,6 +298,19 @@ async function arm($: EngineInterface, options: PluginOptions, c: Command, level
     const repo = await repository($)
     await act($, options, ['arm', String(c.id), String(level), '--repo', repo], () => `${c.name} may now run by itself, ${how}.`)
   }
+}
+
+function tried(v: Verified): string {
+  if (v.ok) {
+    return 'it did what the past runs did.'
+  }
+
+  return [
+    'it did something else than the past runs, so it cannot be accepted as it is.',
+    v.missing.length > 0 ? `Not done: ${v.missing.join(', ')}.` : '',
+    v.extra.length > 0 ? `Done besides: ${v.extra.join(', ')}.` : '',
+    v.worse.length > 0 ? `Worse than its class allows: ${v.worse.join(', ')}.` : '',
+  ].filter(part => part !== '').join(' ')
 }
 
 function removed(c: Command): string {

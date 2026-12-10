@@ -15,7 +15,10 @@ export type Row = {
   files: string[]
 }
 
-export type Draft = Row & { cluster: number; source: 'template' | 'model'; text: string }
+export type Draft = Row & { cluster: number; source: 'template' | 'model'; text: string; verified: Verified | null }
+
+/** What a trial run of a draft came to, against the past runs. */
+export type Verified = { ok: boolean; missing: string[]; extra: string[]; worse: string[]; with: string }
 
 export type Command = Row & {
   id: number

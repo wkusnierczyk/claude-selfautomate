@@ -6,7 +6,7 @@ export const ROW = {
   name: 'update-changelog', title: 'Update the changelog', summary: 'Adds an entry', why: WHY, params: ['version'], risk: 'R1',
   risk_by: 'Edit', tools: ['git log', 'Edit'], rules: [], once: ['git push'], files: ['*.md'],
 }
-export const DRAFT = { ...ROW, cluster: 7, source: 'template', text: '---\ndescription: "x"\n---\n' }
+export const DRAFT = { ...ROW, cluster: 7, source: 'template', verified: null, text: '---\ndescription: "x"\n---\n' }
 export const COMMAND = {
   ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
   invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, highest: 2, snoozed_until: 0, armed: false, record: [4, 3], lacks: ['6 more predictions'], cues: ['list', 'pull'],
