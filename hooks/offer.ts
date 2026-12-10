@@ -65,6 +65,13 @@ export async function isWanted($: EngineInterface, found: Match): Promise<boolea
   }
 }
 
+/** The engine puts a dropped prompt back into the box. Once its command runs it has no business there. */
+async function takeBack($: EngineInterface, typed: string): Promise<void> {
+  if ((await $.prompt.read()).text.trim() === typed.trim()) {
+    await $.prompt.fill({ text: '' })
+  }
+}
+
 /** Runs an invocation once the prompt it stands for has been dropped. When it cannot run, the person gets their text back. */
 export function runInPlaceOf($: EngineInterface, invocation: string, typed: string): void {
   const [, command = '', args = ''] = /^\/(\S+)\s*([\s\S]*)$/.exec(invocation) ?? []
@@ -73,9 +80,14 @@ export function runInPlaceOf($: EngineInterface, invocation: string, typed: stri
   soon($, async () => {
     try {
       await $.command.run({ command, args })
+      await takeBack($, typed)
     } catch {
       const box = await $.prompt.read()
-      await $.prompt.fill({ text: typed, mode: box.text === '' ? 'replace' : 'append' })
+
+      if (!box.text.includes(typed.trim())) {
+        await $.prompt.fill({ text: typed, mode: box.text === '' ? 'replace' : 'append' })
+      }
+
       $.ui.toast(`/${command} is not loaded, so nothing ran. Run /reload-plugins, or press Enter to send your request.`)
     }
   })

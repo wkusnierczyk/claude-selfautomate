@@ -228,7 +228,8 @@ class ClassifyTest(unittest.TestCase):
                 ("Edit", {"file_path": self.root + "/src/a.py"}, R1), ("Write", {"file_path": "src/a.py"}, R1),
                 ("Edit", {"file_path": self.root + "/.git/config"}, R2), ("Edit", {"file_path": self.root + "/.claude/settings.json"}, R2),
                 ("Write", {"file_path": "/tmp/a"}, R2), ("Write", {"file_path": self.root + "-other/a"}, R2), ("Write", {}, R2),
-                ("Write", {"file_path": "src/../../a"}, R2), ("Agent", {}, R2), ("Skill", {"skill": "x"}, R2), ("mcp__slack__send", {}, R2),
+                ("Write", {"file_path": "src/../../a"}, R2), ("Agent", {}, R2), ("Skill", {"skill": "x"}, R2), ("Skill", {"skill": "selfautomate-library:x"}, R0),
+                ("Skill", {"skill": "selfautomate-library-evil:x"}, R2), ("mcp__slack__send", {}, R2),
                 ("mcp__github__get_issue", {}, R2), ("SomethingNew", {}, R2), ("Bash", {}, R2), ("PowerShell", {"command": "ls"}, R2)]:
             with self.subTest(tool=tool, args=args):
                 self.assertEqual(classify(tool, args, self.root, self.root)[0][1], expected)

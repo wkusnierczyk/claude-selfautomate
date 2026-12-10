@@ -13,6 +13,7 @@ from core import shell
 
 R0, R1, R2 = "R0", "R1", "R2"
 ORDER = {R0: 0, R1: 1, R2: 2}
+LIBRARY = "selfautomate-library"   # the plugin the accepted commands are in
 
 _READ_TOOLS = {"Read", "Grep", "Glob", "LS", "NotebookRead", "TodoRead", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList",
                "TaskGet", "TaskOutput", "BashOutput", "ToolSearch", "WebSearch", "WebFetch", "AskUserQuestion", "EnterPlanMode",
@@ -109,7 +110,10 @@ def classify(tool, tool_input, cwd, root):
             out.append((shell.template(s.argv), worst(_program(s, place), *(_write(t, s.dynamic, place) for t in s.writes))))
         return out
     if tool == "Skill":
-        return [(f"Skill:{str(tool_input.get('skill', '')).lstrip('/')}", R2)]
+        # Loading a skill only puts its text before the model. What it then does follows in the same trace and is judged
+        # there. That holds for the library's own skills; another's may run elsewhere, as a fork does.
+        name = str(tool_input.get("skill", "")).lstrip("/")
+        return [(f"Skill:{name}", R0 if name.startswith(LIBRARY + ":") else R2)]
     if tool in _READ_TOOLS:
         return [(tool, R0)]
     if tool in _WRITE_TOOLS:

@@ -16,7 +16,7 @@ from core import draft as drafts
 from core import policy, risk
 from core.config import load as load_config
 
-PLUGIN = "selfautomate-library"
+PLUGIN = risk.LIBRARY
 USER, PROJECT = "user", "project"
 ACTIVE, RETIRED, REMOVED = "active", "retired", "removed"
 L1, L2 = policy.L1, policy.L2
@@ -307,7 +307,7 @@ def review_risk(store, found):
             with store.write():
                 store.run("UPDATE commands SET risk=?, opted_in=0 WHERE id=?", worst, command["id"])
                 set_record(store, command["id"], risk_by=by)
-                notify(store, f"{command['name']} is now {worst}, because a run used {by}. At most {LEVEL_NAMES[policy.cap(worst)]} from here on.")
+                notify(store, f"{command['name']} is now {worst}, because a run used {by}.")
 
 
 def demote(store, command_id, why):
@@ -316,7 +316,7 @@ def demote(store, command_id, why):
     with store.write():
         store.run("UPDATE commands SET level=MIN(level, ?), opted_in=0 WHERE id=?", L2, command_id)
         set_record(store, command_id, demoted=time.time())
-        notify(store, f"{command['name']} no longer runs by itself: {why}. It is at prefill, and has to earn auto mode again.")
+        notify(store, f"{command['name']} is back at prefill: {why}.")
 
 
 def notify(store, text):
