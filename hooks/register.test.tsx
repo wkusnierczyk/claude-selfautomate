@@ -10,7 +10,7 @@ const COMMAND = {
   ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
   invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, highest: 2, snoozed_until: 0, armed: false, record: [4, 3], lacks: ['6 more predictions'], cues: ['list', 'pull'],
 }
-const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true, tie: null, notices: [] }
+const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true, tie: null, notices: [], auto: { on: false, here: false } }
 const FULL = { ...EMPTY, drafts: [DRAFT], library: [COMMAND], retired: [{ ...COMMAND, id: 4, name: 'old-one' }] }
 
 const PANE = {
@@ -546,4 +546,26 @@ test('a notice is shown as a toast', async ($, on) => {
   const asked = engine(on, { snapshot: { ...EMPTY, notices: ['x is now R2.'] } })
   await turn($, asked)
   expect(asked.toasts).toEqual(['x is now R2.'])
+})
+
+test('the kill switch, from the command and from the panel', async ($, on) => {
+  const answers = { auto: 'Auto mode is off. Nothing runs by itself.', snapshot: { ...EARNED, armed: 1, auto: { on: true, here: true } } as any }
+  const asked = engine(on, answers)
+  expect((await open($, 'auto off')).text).toBe('Auto mode is off. Nothing runs by itself.')
+  expect(asked.core[0]).toEqual(['auto', 'off', '--repo', '/work/app'])
+  expect((await open($, 'auto')).text).toContain('Auto mode')
+  expect(asked.core.filter(args => args[0] === 'auto')[1]).toEqual(['auto', 'status', '--repo', '/work/app'])
+  expect((await open($, 'auto offf')).text).toContain('Usage')
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(await texts(ui)).toContain('on, and allowed here')
+  await $.ui.press({ plugin: 'selfautomate', key: 'auto-off' })
+  expect(asked.core.filter(args => args[0] === 'auto').at(-1)).toEqual(['auto', 'off', '--repo', '/work/app'])
+  await ui.unmount()
+})
+
+test('the status line says when armed commands are switched off', async ($, on) => {
+  const asked = engine(on, { snapshot: { ...EARNED, armed: 2 } })
+  await turn($, asked)
+  expect(asked.status.at(-1)).toBe('sa: 0 drafts · 2 armed (auto off)')
 })

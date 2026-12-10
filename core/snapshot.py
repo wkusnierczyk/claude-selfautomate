@@ -3,7 +3,7 @@ import json
 import sys
 import time
 
-from core import draft, ingest, library, match, policy, predict, tiebreak
+from core import auto, draft, ingest, library, match, policy, predict, tiebreak
 from core import config as settings
 from core.store import Store
 
@@ -55,11 +55,13 @@ def snapshot(store, config, repo="", predicted=(), tie=None, notices=()):
     armed = sum(c["armed"] for c in active)
     return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
             "retired": commands(store, library.RETIRED, repo, config), "armed": armed, "registered": bool(store.get_meta("registered")),
-            "tie": tie, "notices": list(notices)}
+            "tie": tie, "notices": list(notices),
+            "auto": {"on": auto.switch(store)["on"], "here": bool(repo) and repo in auto.switch(store)["repos"]}}
 
 
 def status_line(s):
-    return f"sa: {len(s['drafts'])} draft{'' if len(s['drafts']) == 1 else 's'} · {s['armed']} armed"
+    off = " (auto off)" if s["armed"] and not (s["auto"]["on"] and s["auto"]["here"]) else ""
+    return f"sa: {len(s['drafts'])} draft{'' if len(s['drafts']) == 1 else 's'} · {s['armed']} armed{off}"
 
 
 def describe(s):
@@ -80,6 +82,8 @@ def add_arguments(sub):
     p = sub.add_parser("turn", help="after a turn: capture it, and print the snapshot")
     p.add_argument("--transcript", default="", metavar="FILE")
     p.add_argument("--repo", default="")
+    p.add_argument("--mode", default="", help="the session's permission mode")
+    p.add_argument("--by", default="", help="who started the turn: person or auto")
     p.set_defaults(run=_turn)
     p = sub.add_parser("tie", help="the model's answer, on standard input, to the question about a prediction")
     p.add_argument("prediction", type=int)
@@ -93,7 +97,7 @@ def add_arguments(sub):
     p.set_defaults(run=_status)
 
 
-def _predict(store, config, session, repo):
+def _predict(store, config, session, repo, mode, by):
     """([the guess after a turn, with what the policy lets it do], the question to the model or None).
 
     Neither in shadow mode, where the guess is only logged.
@@ -106,10 +110,10 @@ def _predict(store, config, session, repo):
         return [], tie
     command = library.standing(store, library.get(store, found["command"]), repo, config)
     # The core says what may be done at an idle prompt; whether the prompt is idle, the mod knows when it acts.
-    action = policy.decide(found, command, policy.State(idle=True), policy.Rules.of(config))
+    action = policy.decide(found, command, auto.state(store, repo, mode, by), policy.Rules.of(config))
     if action == policy.NONE:
         return [], None
-    store.run("UPDATE predictions SET shown_as=? WHERE id=?", action, found["id"])
+    store.run("UPDATE predictions SET shown_as=?, shown=? WHERE id=?", action, time.time(), found["id"])
     return [{"id": found["id"], "command": found["command"], "p": found["p"], "reason": found["reason"], "layer": found["layer"], "action": action}], None
 
 
@@ -123,7 +127,7 @@ def _turn(args):
                 library.sync(store, config)
                 if turns:
                     repo = turns[-1].repo
-                    predicted, tie = _predict(store, config, turns[-1].session, repo)
+                    predicted, tie = _predict(store, config, turns[-1].session, repo, args.mode, args.by)
             except Exception as e:  # noqa: BLE001, what is already known is still worth showing
                 ingest.log_failure(e)
         return snapshot(store, config, repo, predicted, tie, library.take_notices(store))

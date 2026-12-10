@@ -42,14 +42,28 @@ def unearned(command, rules):
 
 
 def is_armed(command, rules):
-    """Whether the person has let this command run by itself, and it has earned that and still has it."""
-    return command.get("opted_in") in (1, True) and command.get("level") in (L3, L4) and not unearned(command, rules)
+    """Whether the person has let this command run by itself, and it has earned that and still has it.
+
+    A level above the class's cap is a state `arm` never writes, so it arms nothing rather than being cut down to size.
+    """
+    level = command.get("level")
+    return (command.get("opted_in") in (1, True) and level in (L3, L4) and level <= cap(command.get("risk"))
+            and not unearned(command, rules))
 
 
 @dataclass(frozen=True)
 class State:
     """The session as it is when the decision is made. Each default is the one that forbids."""
     idle: bool = False                  # the turn has ended and the prompt box is empty
+    auto_on: bool = False               # the kill switch is not thrown
+    repo_allowed: bool = False          # this repository is on the person's list
+    permissions_bypassed: bool = True   # nothing would ask before the command acts
+    auto_ran_this_turn: bool = True     # one run by itself is the most a turn gets
+    turn_was_auto: bool = True          # no chains: what ran by itself does not start another
+
+    def lets_run(self):
+        return (self.idle is True and self.auto_on is True and self.repo_allowed is True and self.permissions_bypassed is False
+                and self.auto_ran_this_turn is False and self.turn_was_auto is False)
 
 
 def cap(risk):
@@ -67,7 +81,7 @@ def decide(prediction, command, state, rules):
     if type(level) is not int or not L0 <= level <= L4:
         return NONE
     level = min(level, cap(command.get("risk")), HIGHEST)
-    if level >= L3 and not is_armed(command, rules):
+    if level >= L3 and not (state.lets_run() and is_armed(command, rules)):
         level = L2
     if type(prediction.get("layer")) is not int or prediction["layer"] != 1:
         level = min(level, L1)  # a model's opinion can be steered by what it has read: it may suggest, no more

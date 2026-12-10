@@ -1,18 +1,20 @@
 import type { Register } from 'claude-code'
 
 import { drawBand, prefill } from './band'
-import { breakTie, clearPredicted, core, loadSeen, refresh, show, soon } from './core'
+import { breakTie, clearPredicted, core, loadSeen, refresh, repository, show, soon } from './core'
 import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
 import { backfill, drawPane, PANE } from './pane'
 
-const USAGE = 'Usage: /selfautomate [status | stats | backfill | replay]. Without a word it opens the panel.'
+const USAGE = 'Usage: /selfautomate [auto on|off|forbid|status | status | stats | backfill | replay]. Without a word it opens the panel.'
 
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'selfautomate',
       description: 'Commands made from your repeated requests: open the panel',
-      argumentHint: '[status | stats | backfill | replay]',
+      // `auto off` must not wait for a turn to end.
+      immediate: true,
+      argumentHint: '[auto on|off | status | stats | backfill | replay]',
     })
     // The first prompt need not wait for it.
     soon($, async () => {
@@ -98,6 +100,15 @@ export const register: Register = (on, options) => {
     if (word === 'status' || word === 'replay' || word === 'stats') {
       // For the person alone: both quote prompts of other sessions, which this conversation has no need of.
       const { out, error } = await core($, options, [word], 600_000)
+
+      return { text: out.trim() || error, isTextDisplayOnly: true }
+    }
+
+    const auto = /^auto(?:\s+(on|off|forbid|status))?$/.exec(word)
+
+    if (auto !== null) {
+      const { out, error } = await core($, options, ['auto', auto[1] ?? 'status', '--repo', await repository($)])
+      await refresh($, options)
 
       return { text: out.trim() || error, isTextDisplayOnly: true }
     }

@@ -121,7 +121,8 @@ class StoreTest(unittest.TestCase):
         columns = [r["name"] for r in store.all("PRAGMA table_info(predictions)")]
         store.run("DROP TABLE drafts")
         store.run("DROP INDEX predictions_turn")
-        store.run("ALTER TABLE predictions DROP COLUMN reason")
+        for column in ("reason", "shown", "ran"):
+            store.run(f"ALTER TABLE predictions DROP COLUMN {column}")
         store.run("PRAGMA user_version=1")
         store.close()
         with Store(self.path) as again:

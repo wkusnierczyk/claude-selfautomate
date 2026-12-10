@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
 KEEP_TURNS_DAYS = 90
 DAY = 86400
 
@@ -33,7 +33,7 @@ CREATE TABLE commands(
 CREATE TABLE predictions(
   id INTEGER PRIMARY KEY, ts REAL NOT NULL, session TEXT NOT NULL, repo TEXT NOT NULL, turn_id TEXT NOT NULL,
   cmd_id INTEGER, p REAL NOT NULL, layer INTEGER NOT NULL, shown_as TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '',
-  reason TEXT NOT NULL DEFAULT '');
+  reason TEXT NOT NULL DEFAULT '', shown REAL NOT NULL DEFAULT 0, ran REAL NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX predictions_turn ON predictions(turn_id);
 CREATE INDEX predictions_cmd ON predictions(cmd_id, repo, ts);
 CREATE TABLE drafts(
@@ -48,6 +48,7 @@ CREATE VIRTUAL TABLE turns_fts USING fts5(stems, tokenize="unicode61 tokenchars 
 _MIGRATIONS = {
     1: ["CREATE TABLE drafts(cluster_id INTEGER PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, record_json TEXT NOT NULL, created REAL NOT NULL)"],
     2: ["ALTER TABLE predictions ADD COLUMN reason TEXT NOT NULL DEFAULT ''", "CREATE UNIQUE INDEX predictions_turn ON predictions(turn_id)"],
+    3: ["ALTER TABLE predictions ADD COLUMN shown REAL NOT NULL DEFAULT 0", "ALTER TABLE predictions ADD COLUMN ran REAL NOT NULL DEFAULT 0"],
 }
 
 
