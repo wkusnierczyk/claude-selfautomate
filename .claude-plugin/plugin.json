@@ -26,6 +26,12 @@
       "title": "Folders to ignore",
       "description": "Comma-separated folders of which nothing is kept, for example ~/work/client, ~/private.",
       "default": ""
+    },
+    "draft_model": {
+      "type": "string",
+      "title": "Model for drafts",
+      "description": "The model that words a draft when you ask for one: an alias such as haiku or sonnet, or a full model name.",
+      "default": "haiku"
     }
   }
 }

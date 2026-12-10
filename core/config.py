@@ -5,6 +5,7 @@ import os
 DEFAULTS = {
     "keep_days": 90,
     "ignore_repos": "",
+    "draft_model": "haiku",
 }
 
 

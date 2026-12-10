@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core import ingest, replay  # noqa: E402, after the path above
+from core import draft, ingest, replay  # noqa: E402, after the path above
 
 
 def version():
@@ -21,7 +21,7 @@ def build_parser():
     parser = argparse.ArgumentParser(prog="selfautomate", description=__doc__)
     parser.add_argument("--version", action="version", version=version())
     sub = parser.add_subparsers(dest="verb", metavar="<verb>")
-    for module in (replay, ingest):
+    for module in (replay, ingest, draft):
         module.add_arguments(sub)
     return parser
 
