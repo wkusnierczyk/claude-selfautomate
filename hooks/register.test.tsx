@@ -19,13 +19,16 @@ const PANE = {
 } as const
 
 /** Stands for the engine and the core: `answers` by the core's verb. Returns what was asked of them. */
-function engine(on: any, answers: Record<string, unknown> = {}) {
-  const asked = { core: [] as string[][], status: [] as unknown[], ran: [] as unknown[], filled: [] as string[], toasts: [] as string[], env: [] as any[], stdin: [] as string[], asks: [] as any[], sent: [] as string[] }
+function engine(on: any, answers: Record<string, any> = {}) {
+  const clock = mock.clock(on)
+  const asked = { clock, core: [] as string[][], status: [] as unknown[], ran: [] as unknown[], filled: [] as string[], toasts: [] as string[], env: [] as any[], stdin: [] as string[], asks: [] as any[], sent: [] as string[] }
   on('command.register', () => ({ value: { command: 'selfautomate' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '/t/s.jsonl' } }))
   on('session.repo', () => ({ value: { root: '/work/app', remote: null, internal: false, name: null } }))
   on('turn.complete', () => ({ text: '' }))
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  mock.store(on, { 'seen-drafts': answers.seen ?? [] })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', (_: any, e: any) => { asked.status.push(e.text); return { value: undefined } })
   on('ui.toast', (_: any, e: any) => { asked.toasts.push(e.text); return { value: undefined } })
@@ -42,7 +45,8 @@ function engine(on: any, answers: Record<string, unknown> = {}) {
     if (answers.choose === undefined) return { deny: 'dismissed' }
     return { result: { questions: e.questions, answers: { [e.questions[0].question]: answers.choose } } }
   })
-  on('process.run', (_: any, e: any) => {
+  on('process.run', async (_: any, e: any) => {
+    await answers.held
     const args = e.argv.slice(3)
     asked.core.push(args)
     asked.env.push(e.init?.env)
@@ -65,7 +69,7 @@ const texts = async (ui: any) => (await ui.findAll({})).map((x: any) => x.text).
 test('a turn is captured, and the status line says what is there', async ($, on) => {
   const asked = engine(on)
   await start($)
-  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answered' } as any)
+  await turn($, asked)
   expect(asked.core).toContainEqual(['turn', '--transcript', '/t/s.jsonl'])
   expect(asked.status.at(-1)).toBe('sa: 1 draft · 0 armed')
 })
@@ -73,6 +77,7 @@ test('a turn is captured, and the status line says what is there', async ($, on)
 test("a subagent's turn is not captured", async ($, on) => {
   const asked = engine(on)
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answered', agentId: 'a' } as any)
+  await asked.clock.advance(1)
   expect(asked.core).toEqual([])
 })
 
@@ -202,6 +207,7 @@ test('the words of the command', async ($, on) => {
 test('the settings reach the core', { options: { keep_days: 30 } } as any, async ($: any, on: any) => {
   const asked = engine(on)
   await start($)
+  await asked.clock.advance(1)
   expect(JSON.parse(asked.env[0].SELFAUTOMATE_CONFIG).keep_days).toBe(30)
 })
 
@@ -217,10 +223,9 @@ async function submit($: any, clock: any, e: any) {
 }
 
 test('a matching request is held, and the command runs in its place', async ($, on) => {
-  const clock = mock.clock(on)
   const asked = engine(on, { match: { ...MATCH, invocation: "/selfautomate-library:p 2.4.1 'a b'" }, choose: 'Run the command' })
   await open($)
-  const answer = await submit($, clock, typed('List my open pulls'))
+  const answer = await submit($, asked.clock, typed('List my open pulls'))
   expect(answer.drop).toContain('instead')
   expect(asked.asks[0].question).toContain("/selfautomate-library:p 2.4.1 'a b'")
   expect(JSON.parse(asked.stdin.at(-1)!)).toEqual({ prompt: 'List my open pulls', repo: '/work/app' })
@@ -230,11 +235,10 @@ test('a matching request is held, and the command runs in its place', async ($, 
 
 for (const [name, choose] of [['Send as typed', 'Send as typed'], ['something else', 'hm, what is that?'], ['nothing', undefined]] as const) {
   test(`answering ${name} sends the request as typed`, async ($, on) => {
-    const clock = mock.clock(on)
     const asked = engine(on, { match: MATCH, choose })
     await open($)
     asked.ran.length = 0
-    const answer = await submit($, clock, typed('list my open pulls'))
+    const answer = await submit($, asked.clock, typed('list my open pulls'))
     expect(answer.text).toBe('list my open pulls')
     expect(asked.sent).toEqual(['list my open pulls'])
     expect(asked.ran).toEqual([])
@@ -242,7 +246,6 @@ for (const [name, choose] of [['Send as typed', 'Send as typed'], ['something el
 }
 
 test('what is not a request at an idle prompt is never held', async ($, on) => {
-  const clock = mock.clock(on)
   const asked = engine(on, { match: MATCH, choose: 'Run the command' })
   await open($)
   for (const e of [
@@ -251,21 +254,20 @@ test('what is not a request at an idle prompt is never held', async ($, on) => {
     typed('list my open pulls', { command: { name: 'x' } }), typed('list my open pulls', { attachments: [{ id: '1', kind: 'image' }] }),
     typed('/list pull'), typed('!list pull'), typed(`list pull ${'x'.repeat(500)}`),
   ]) {
-    await submit($, clock, e)
+    await submit($, asked.clock, e)
   }
   expect(asked.asks).toEqual([])
   expect(asked.core.filter(args => args[0] === 'match')).toEqual([])
 })
 
 test('the core is asked only about a prompt that could match', async ($, on) => {
-  const clock = mock.clock(on)
   const asked = engine(on, { match: null })
   await open($)
   for (const text of ['list the files', 'pull the branch', 'explain this']) {
-    await submit($, clock, typed(text))
+    await submit($, asked.clock, typed(text))
   }
   expect(asked.core.filter(args => args[0] === 'match')).toEqual([])
-  await submit($, clock, typed('list the pull requests that are stale'))
+  await submit($, asked.clock, typed('list the pull requests that are stale'))
   expect(asked.core.filter(args => args[0] === 'match').length).toBe(1)
   expect(asked.asks).toEqual([])
   expect(asked.sent.length).toBe(4)
@@ -273,20 +275,18 @@ test('the core is asked only about a prompt that could match', async ($, on) => 
 
 for (const answers of [{ 'fail:match': true }, { match: '' }, { match: 'Traceback' }, { match: { invocation: 'rm -rf' } }]) {
   test(`a core that fails lets the prompt through: ${JSON.stringify(answers)}`, async ($, on) => {
-    const clock = mock.clock(on)
     const asked = engine(on, { ...answers, choose: 'Run the command' })
     await open($)
-    await submit($, clock, typed('list my open pulls'))
+    await submit($, asked.clock, typed('list my open pulls'))
     expect(asked.sent).toEqual(['list my open pulls'])
     expect(asked.asks).toEqual([])
   })
 }
 
 test('a command that is not loaded gives the typed text back', async ($, on) => {
-  const clock = mock.clock(on)
   const asked = engine(on, { match: MATCH, choose: 'Run the command', notLoaded: true })
   await open($)
-  await submit($, clock, typed('list my open pulls'))
+  await submit($, asked.clock, typed('list my open pulls'))
   expect(asked.filled).toEqual(['list my open pulls'])
   expect(asked.toasts[0]).toContain('/reload-plugins')
 })
@@ -298,13 +298,151 @@ for (const [name, replace, match, isAsked] of [
   ['asks where the core does not say so', true, { unasked: false }, true],
 ] as const) {
   test(`a matching request ${name}`, { options: { replace_unasked: replace } } as any, async ($: any, on: any) => {
-    const clock = mock.clock(on)
     const asked = engine(on, { match: { ...MATCH, ...match }, choose: 'Send as typed' })
     await open($)
-    await submit($, clock, typed('list my open pulls'))
+    await submit($, asked.clock, typed('list my open pulls'))
     expect(asked.asks.length).toBe(isAsked ? 1 : 0)
     expect(asked.ran.length).toBe(isAsked ? 0 : 1)
     expect(asked.toasts.length).toBe(isAsked ? 0 : 1)
     expect(asked.sent.length).toBe(isAsked ? 1 : 0)
   })
 }
+
+const GUESS = { id: 11, command: 3, p: 0.86, reason: 'after git commit', layer: 1, action: 'suggest' }
+const BAND = { plugin: 'selfautomate', component: 'AbovePrompt', props: { hasSurvey: false, bodyColumns: 120, view: {} } } as const
+const ended = (more = {}) => ({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answered', ...more }) as any
+const begun = (turnId = 't1', more = {}) => ({ turnId, ...more }) as any
+
+async function turn($: any, asked: any, turnId = 't1') {
+  await $.turn.start(begun(turnId))
+  await $.turn.complete(ended({ turnId }))
+  await asked.clock.advance(1)
+}
+
+/** What the band shows, or '' when the plugin leaves it to the engine. */
+async function band($: any, on: any, props = {}) {
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, ...props }, surface: 'terminal' })
+  const all = await texts(ui)
+  await ui.unmount()
+
+  return all
+}
+
+test('the band shows the likeliest command with its probability and reason', async ($, on) => {
+  const asked = engine(on, { snapshot: { ...EMPTY, library: [COMMAND], predicted: [GUESS] } })
+  await turn($, asked)
+  const all = await band($, on)
+  for (const word of ['/list-pulls', '0.86', 'after git commit', 'Run', 'Not now', 'Why']) {
+    expect(all).toContain(word)
+  }
+})
+
+test('the band holds one prediction and one new draft at most', async ($, on) => {
+  const many = { ...EMPTY, library: [COMMAND, { ...COMMAND, id: 8, name: 'second' }], predicted: [GUESS, { ...GUESS, id: 12, command: 8 }], drafts: [DRAFT, { ...DRAFT, cluster: 9, name: 'another' }] }
+  const asked = engine(on, { snapshot: many })
+  await turn($, asked)
+  const all = await band($, on)
+  expect(all).toContain('/list-pulls')
+  expect(all).not.toContain('second')
+  expect(all).toContain('update-changelog')
+  expect(all).not.toContain('another')
+})
+
+test('no band with nothing to say, under a survey, or for a command that is gone', async ($, on) => {
+  const answers = { snapshot: { ...EMPTY, library: [COMMAND], predicted: [GUESS] } as any }
+  const asked = engine(on, answers)
+  await turn($, asked)
+  expect(await band($, on, { hasSurvey: true })).not.toContain('list-pulls')
+  answers.snapshot = { ...EMPTY, predicted: [GUESS] }
+  await turn($, asked, 't2')
+  expect(await band($, on)).not.toContain('Not now')
+  answers.snapshot = EMPTY
+  await turn($, asked, 't3')
+  expect(await band($, on)).not.toContain('Not now')
+})
+
+test('the buttons of a prediction', async ($, on) => {
+  const asked = engine(on, { snapshot: { ...EMPTY, library: [COMMAND], predicted: [GUESS] } })
+  await turn($, asked)
+  let ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'why' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  const all = await texts(pane)
+  expect(all).toContain('Predicted now')
+  expect(all).toContain('suggest; at most immediate for R0')
+  await pane.unmount()
+  await $.ui.press({ plugin: 'selfautomate', key: 'run' })
+  expect(asked.ran).toEqual([['selfautomate-library:list-pulls', '']])
+  expect(await ui.find({ key: 'run' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('not now takes it down until the next guess', async ($, on) => {
+  const answers = { snapshot: { ...EMPTY, library: [COMMAND], predicted: [GUESS] } as any }
+  const asked = engine(on, answers)
+  await turn($, asked)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'not-now' })
+  expect(await ui.find({ key: 'run' })).toBeUndefined()
+  expect(asked.ran).toEqual([])
+  await ui.unmount()
+  answers.snapshot = { ...answers.snapshot, predicted: [{ ...GUESS, id: 12 }] }
+  await turn($, asked, 't2')
+  expect(await band($, on)).toContain('/list-pulls')
+})
+
+test('a new turn takes the prediction down', async ($, on) => {
+  const asked = engine(on, { snapshot: { ...EMPTY, library: [COMMAND], predicted: [GUESS] } })
+  await turn($, asked)
+  await $.turn.start(begun('t2', { agentId: 'a' }))
+  await asked.clock.advance(1)
+  expect(await band($, on)).toContain('/list-pulls')
+  await $.turn.start(begun('t2'))
+  await asked.clock.advance(1)
+  expect(await band($, on)).not.toContain('/list-pulls')
+})
+
+test('a draft is announced once, also across sessions', async ($, on) => {
+  const asked = engine(on, { snapshot: { ...EMPTY, drafts: [DRAFT, { ...DRAFT, cluster: 9, name: 'another' }] }, seen: [7] })
+  await start($)
+  await turn($, asked)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' } as any)
+  expect(await texts(ui)).toContain('another')
+  expect(await texts(ui)).not.toContain('update-changelog')
+  await $.ui.press({ plugin: 'selfautomate', key: 'later' })
+  expect(await ui.find({ key: 'review' })).toBeUndefined()
+  await ui.unmount()
+  expect(asked.core.filter(args => args[0] === 'accept')).toEqual([])
+})
+
+for (const [name, guess, command, box, filled] of [
+  ['puts a command in an empty box', { action: 'prefill' }, {}, '', ['/selfautomate-library:list-pulls']],
+  ['leaves room for its parameters', { action: 'prefill' }, { params: ['version'] }, '', ['/selfautomate-library:list-pulls ']],
+  ['never touches a box with text in it', { action: 'prefill' }, {}, 'a thought', []],
+  ['does not fill for a suggestion', { action: 'suggest' }, {}, '', []],
+  ['does not fill for an action it does not know', { action: 'immediate' }, {}, '', []],
+] as const) {
+  test(`prefill ${name}`, async ($, on) => {
+    const asked = engine(on, { box, snapshot: { ...EMPTY, library: [{ ...COMMAND, ...command }], predicted: [{ ...GUESS, ...guess }] } })
+    await turn($, asked)
+    expect(asked.filled).toEqual(filled)
+    expect(asked.ran).toEqual([])
+    expect(asked.sent).toEqual([])
+  })
+}
+
+test('a guess that comes after the next turn began is dropped', async ($, on) => {
+  let letGo = () => {}
+  const held = new Promise<void>(resolve => { letGo = resolve })
+  const asked = engine(on, { held, snapshot: { ...EMPTY, library: [COMMAND], predicted: [{ ...GUESS, action: 'prefill' }] } })
+  await $.turn.start(begun('t1'))
+  await $.turn.complete(ended())
+  const working = asked.clock.advance(1)
+  await $.turn.start(begun('t2'))
+  letGo()
+  await working
+  await asked.clock.advance(1)
+  expect(asked.core.length).toBe(1)
+  expect(asked.filled).toEqual([])
+  expect(await band($, on)).not.toContain('/list-pulls')
+})

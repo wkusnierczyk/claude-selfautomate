@@ -1,6 +1,7 @@
 import type { Register } from 'claude-code'
 
-import { core, refresh } from './core'
+import { drawBand, prefill } from './band'
+import { clearPredicted, core, loadSeen, refresh, soon } from './core'
 import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
 import { backfill, drawPane, PANE } from './pane'
 
@@ -13,16 +14,42 @@ export const register: Register = (on, options) => {
       description: 'Commands made from your repeated requests: open the panel',
       argumentHint: '[status | stats | backfill | replay]',
     })
-    // Not awaited: the first prompt need not wait for it.
-    void refresh($, options)
+    // The first prompt need not wait for it.
+    soon($, async () => {
+      await loadSeen($)
+      await refresh($, options)
+    })
+
+    return next(e)
+  })
+
+  // Which turn of the main conversation runs, or last ran: an answer that comes after the next one began is too late.
+  let turn = ''
+  let isRunning = false
+
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) {
+      turn = e.turnId
+      isRunning = true
+      soon($, () => clearPredicted($))
+    }
 
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      const { transcriptPath } = await $.session.info()
-      void refresh($, options, transcriptPath)
+      isRunning = false
+      soon($, async () => {
+        const { transcriptPath } = await $.session.info()
+        const s = await refresh($, options, transcriptPath)
+
+        if (isRunning || turn !== e.turnId) {
+          await clearPredicted($)
+        } else if (s !== null) {
+          await prefill($, s)
+        }
+      })
     }
 
     return next(e)
@@ -71,5 +98,6 @@ export const register: Register = (on, options) => {
     return { text: USAGE }
   })
 
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => (await drawBand($, e)) ?? next(e))
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, options))
 }

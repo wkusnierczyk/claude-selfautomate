@@ -1,0 +1,74 @@
+import type { EngineInterface } from 'claude-code'
+
+import type { Snapshot } from '../types'
+import { bandItems, markSeen, unfold, wave } from './core'
+import { PANE, run } from './pane'
+
+/** The band above the prompt, or null for none: the likeliest command, or one new draft, never more than the two. */
+export async function drawBand($: EngineInterface, e: any) {
+  if (e.props.hasSurvey) {
+    return null
+  }
+
+  const { predicted, draft } = await bandItems($)
+
+  if (predicted === undefined && draft === undefined) {
+    return null
+  }
+
+  const { Box, Button, Text } = $.ui.resolve(e) as any
+  const show = (key: string) => async () => {
+    await unfold($, key)
+    await $.ui.open({ id: PANE, title: 'Selfautomate' })
+  }
+
+  return (
+    <Box flexDirection="column">
+      {predicted !== undefined && (
+        <Box key="predicted" columnGap={1} flexWrap="wrap">
+          <Text>
+            /{predicted.command.name} <Text dimColor>· {predicted.prediction.p.toFixed(2)} · {predicted.prediction.reason}</Text>
+          </Text>
+          <Button
+            key="run"
+            label="Run"
+            onPress={async () => {
+              await wave($, predicted.prediction.id)
+              await run($, predicted.command)
+            }}
+          />
+          <Button key="not-now" label="Not now" onPress={() => wave($, predicted.prediction.id)} />
+          <Button key="why" label="Why" onPress={show(`command:${predicted.command.id}`)} />
+        </Box>
+      )}
+      {draft !== undefined && (
+        <Box key="draft" columnGap={1} flexWrap="wrap">
+          <Text>
+            New draft: {draft.name} <Text dimColor>· {draft.why.runs} runs</Text>
+          </Text>
+          <Button
+            key="review"
+            label="Review"
+            onPress={async () => {
+              await markSeen($, draft.cluster)
+              await show(`draft:${draft.cluster}`)()
+            }}
+          />
+          <Button key="later" label="Later" onPress={() => markSeen($, draft.cluster)} />
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+/** Puts the predicted command in the prompt box, if that is what the policy allows and the box is empty. */
+export async function prefill($: EngineInterface, s: Snapshot): Promise<void> {
+  const [prediction] = s.predicted
+  const command = s.library.find(c => c.id === prediction?.command)
+
+  if (prediction?.action !== 'prefill' || command === undefined || (await $.prompt.read()).text !== '') {
+    return
+  }
+
+  await $.prompt.fill({ text: command.params.length > 0 ? `${command.invocation} ` : command.invocation })
+}

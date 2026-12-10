@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions } from 'claude-code'
 
-import type { Snapshot } from '../types'
+import type { Command, Draft, Prediction, Snapshot } from '../types'
 
 export const SNAPSHOT = 1
 
@@ -44,6 +44,47 @@ export async function busy($: EngineInterface, work: () => Promise<string>): Pro
   return said
 }
 
+const waved = atom({ plugin: 'selfautomate', key: 'waved' } as const, 0)
+const seen = atom({ plugin: 'selfautomate', key: 'seen' } as const, [])
+const SEEN = 'seen-drafts'
+
+/** What the band shows: at most one prediction and one new draft. */
+export async function bandItems($: EngineInterface): Promise<{ predicted?: { prediction: Prediction; command: Command }; draft?: Draft }> {
+  const s = await read($, snapshot)
+  const prediction = s?.predicted[0]
+  const command = s?.library.find(c => c.id === prediction?.command)
+  const known = await read($, seen)
+  const isShown = prediction !== undefined && command !== undefined && prediction.id !== (await read($, waved))
+
+  return {
+    predicted: isShown ? { prediction, command } : undefined,
+    draft: s?.drafts.find(d => !known.includes(d.cluster)),
+  }
+}
+
+export async function wave($: EngineInterface, id: number): Promise<void> {
+  await update($, waved, () => id)
+}
+
+/** Takes the prediction down: the person has gone on to something else. */
+export async function clearPredicted($: EngineInterface): Promise<void> {
+  await update($, snapshot, s => (s === null || s.predicted.length === 0 ? s : { ...s, predicted: [] }))
+}
+
+export async function loadSeen($: EngineInterface): Promise<void> {
+  const kept = await $.store.get(SEEN)
+  await update($, seen, () => (Array.isArray(kept) ? kept.filter(n => typeof n === 'number') : []))
+}
+
+export async function markSeen($: EngineInterface, cluster: number): Promise<void> {
+  const now = await update($, seen, was => [...was.filter(n => n !== cluster), cluster].slice(-200))
+  await $.store.set(SEEN, now)
+}
+
+export async function unfold($: EngineInterface, key: string): Promise<void> {
+  await update($, unfolded, () => key)
+}
+
 export type Answer = { ok: true; result: any } | { ok: false; error: string }
 
 /** Runs the core with these arguments; its output, or a reason it has none. Never rejects. */
@@ -70,6 +111,17 @@ export async function core(
   } catch {
     return { out: '', error: 'python3 could not be run. selfautomate needs Python 3.9 or newer.' }
   }
+}
+
+/** Starts work the session does not wait for, once the hook that asks for it has answered. Its failure is its own. */
+export function soon($: EngineInterface, work: () => Promise<unknown>): void {
+  $.clock.after(0, async () => {
+    try {
+      await work()
+    } catch {
+      // Nothing to show and nobody waiting. The next turn tries again.
+    }
+  })
 }
 
 /** Brings the snapshot up to date, after a turn (with its transcript) or an action (without). */
