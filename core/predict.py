@@ -3,6 +3,9 @@
 The choice is closed: one of the library's commands, or none. Everything here is computed again from the stored turns
 each time, so there is no trained state to go stale or to be tampered with.
 """
+import json
+import math
+import re
 from collections import Counter, defaultdict, namedtuple
 
 from core import library
@@ -93,3 +96,125 @@ def pairs(store, least=3, share=0.6):
             sessions[e.symbol, after.symbol].add(e.session)
     return [(a, b, n, round(n / firsts[a], 2)) for (a, b), n in follows.most_common()
             if n >= least and n / firsts[a] >= share and len(sessions[a, b]) > 1]
+
+
+_TEST_RUNNERS = re.compile(r"^(pytest|unittest|jest|vitest|tox|nox|.* (test|check|clippy|vet)(:.*)?)$")
+
+
+def triggers(turn, session_began):
+    """What the state a turn left behind says, as short phrases a person can read: they are also the reason shown."""
+    out = [f"after {t}" for t in json.loads(turn["trace_sig"])[-8:]]
+    if any(i.get("e") and _TEST_RUNNERS.match(i["t"]) for i in json.loads(turn["trace_json"])):
+        out.append("after failing tests")
+    if turn["branch"]:
+        out.append("on a branch like " + re.sub(r"\d+", "N", re.split(r"(?<=\d)-", turn["branch"])[0]))
+    kinds = {f.rsplit("/", 1)[-1] for f in json.loads(turn["files_json"])}
+    out += [f"after writing {k}" for k in sorted(kinds)[:3]]
+    minutes = (turn["ts"] - session_began) / 60
+    out.append("early in a session" if minutes < 10 else "well into a session" if minutes < 120 else "late in a long session")
+    return out
+
+
+class Model:
+    """The sequence and the triggers, combined in one multinomial logistic model over "none" and every command.
+
+    Three weights are shared by all commands, because no single command is run often enough to learn its own. They are
+    fitted in one pass in time order, each turn judged with what was known before it, so the model cannot learn from
+    the answer it is asked for.
+    """
+
+    PRIOR = (0.0, 1.0, 0.5)   # a bias, the sequence's log odds, the triggers' evidence
+    RATE, PULL = 0.08, 0.005
+
+    def __init__(self, commands):
+        self.commands = list(commands)
+        self.sequence = Sequence(self.commands)
+        self.weights = list(self.PRIOR)
+        self.turns = 0
+        self.with_trigger, self.with_outcome, self.with_both = Counter(), Counter(), Counter()
+
+    def _evidence(self, trigger, outcome):
+        """How much more often this trigger is there before this outcome than before any: a log ratio, bounded."""
+        usual = (self.with_trigger[trigger] + 1) / (self.turns + 2)
+        here = (self.with_both[trigger, outcome] + 2 * usual) / (self.with_outcome[outcome] + 2)
+        return max(-2.0, min(2.0, math.log(here / usual)))
+
+    def _features(self, repo, before, symbol, found):
+        p = self.sequence.probabilities(repo, before, symbol)
+        n = math.sqrt(len(found)) or 1
+        against = sum(self._evidence(t, NONE) for t in found) / n
+        return {c: (1.0, math.log(p[c] / p[NONE]), sum(self._evidence(t, c) for t in found) / n - against) for c in self.commands}
+
+    def _probabilities(self, features):
+        odds = {c: math.exp(max(-20.0, min(20.0, sum(w * x for w, x in zip(self.weights, f))))) for c, f in features.items()}
+        total = 1 + sum(odds.values())
+        return {NONE: 1 / total, **{c: o / total for c, o in odds.items()}}
+
+    def learn(self, repo, before, symbol, found, outcome):
+        features = self._features(repo, before, symbol, found)
+        p = self._probabilities(features)
+        for i in range(len(self.weights)):
+            slope = sum(((c == outcome) - p[c]) * f[i] for c, f in features.items())
+            self.weights[i] += self.RATE * slope - self.PULL * (self.weights[i] - self.PRIOR[i])
+        self.sequence.learn(repo, before, symbol, outcome)
+        self.turns += 1
+        self.with_outcome[outcome] += 1
+        for t in found:
+            self.with_trigger[t] += 1
+            self.with_both[t, outcome] += 1
+
+    def rank(self, repo, before, symbol, found):
+        """[(command, probability, reason)], the likeliest first."""
+        p = self._probabilities(self._features(repo, before, symbol, found))
+        out = []
+        for c in self.commands:
+            best = max(found, key=lambda t: self._evidence(t, c), default=None)
+            reason = best if best is not None and self._evidence(best, c) > 0.2 else "from what you usually ask next"
+            out.append((c, p[c], reason))
+        return sorted(out, key=lambda x: (-x[1], x[0]))
+
+
+def fit(commands, found):
+    """(the model after every finished step, {session: (event, symbol before)} of each session's last turn)."""
+    model, began, last = Model(commands), {}, {}
+    known = set(commands)
+    for e, before, after in steps(found):
+        began.setdefault(e.session, e.ts)
+        if after is None:
+            last[e.session] = (e, before, began[e.session])
+        else:
+            model.learn(e.repo, before, e.symbol, triggers(e.turn, began[e.session]), after.symbol if after.symbol in known else NONE)
+    return model, last
+
+
+def calibration(pairs):
+    """Platt scaling from (probability given, whether it came true): returns a function from raw to calibrated.
+
+    With few outcomes it stays near the identity, which is the prior; with none it is the identity.
+    """
+    data = [(_logit(p), 1.0 if right else 0.0) for p, right in pairs]
+    slope, shift, pull = 1.0, 0.0, 4.0
+    for _ in range(25):
+        g0, g1 = pull * (shift - 0.0), pull * (slope - 1.0)
+        h00, h01, h11 = pull, 0.0, pull
+        for x, y in data:
+            p = _sigmoid(slope * x + shift)
+            w = p * (1 - p)
+            g0, g1 = g0 + p - y, g1 + (p - y) * x
+            h00, h01, h11 = h00 + w, h01 + w * x, h11 + w * x * x
+        det = h00 * h11 - h01 * h01
+        step0, step1 = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+        shift, slope = shift - step0, slope - step1
+        if abs(step0) + abs(step1) < 1e-6:
+            break
+    slope = max(0.0, slope)  # a likelier guess is never made less likely than another
+    return lambda p: _sigmoid(slope * _logit(p) + shift)
+
+
+def _logit(p):
+    p = min(1 - 1e-6, max(1e-6, p))
+    return math.log(p / (1 - p))
+
+
+def _sigmoid(x):
+    return 1 / (1 + math.exp(-max(-30.0, min(30.0, x))))
