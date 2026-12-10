@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import auto, cli, library, policy
+from core import auto, cli, library, policy, predict
 from core.library import Refused
 from core.store import Store
 from tests.test_predict import History
@@ -37,7 +37,9 @@ class SwitchTest(History):
             self.assertFalse(auto.state(self.store, repo, mode, by).lets_run(), (repo, mode, by))
 
 
-class ConfirmTest(History):
+class Armed(History):
+    """`deploy` is armed at once in /r, and has just been predicted there."""
+
     def setUp(self):
         super().setUp()
         self.addCleanup(setattr, policy, "HIGHEST", policy.HIGHEST)
@@ -45,6 +47,7 @@ class ConfirmTest(History):
         for k in range(10):
             self.predict("accepted", session="past")
         self.store.run("UPDATE commands SET risk='R0', level=4, opted_in=1 WHERE id=?", self.deploy)
+        self.store.run("UPDATE turns SET trace_json=REPLACE(trace_json, 'R1', 'R0')")  # the class follows the runs
         auto.turn_on(self.store, "/r")
         self.id = self.predict()
 
@@ -61,6 +64,8 @@ class ConfirmTest(History):
         with self.assertRaisesRegex(Refused, why):
             self.confirm(**kw)
 
+
+class ConfirmTest(Armed):
     def test_yes_once(self):
         self.assertEqual(self.confirm(), {"name": "deploy-site", "invocation": "/selfautomate-library:deploy-site"})
         self.refused("settled")
@@ -101,6 +106,80 @@ class ConfirmTest(History):
     def test_a_command_with_parameters_is_left_to_the_person(self):
         library.set_record(self.store, self.deploy, template={"text": "deploy {text}", "parts": [], "params": [{"name": "text"}]})
         self.refused("needs its parameters")
+
+
+class DemotionTest(Armed):
+    """Each way of turning a run down ends auto mode for the command."""
+
+    def standing(self):
+        c = library.standing(self.store, library.get(self.store, self.deploy), "/r", self.config)
+        return c["level"], c["opted_in"], c["record"]
+
+    def outcome(self):
+        return self.store.one("SELECT outcome FROM predictions WHERE id=?", self.id)[0]
+
+    def demoted(self, why):
+        self.assertEqual(self.standing(), (2, 0, (0, 0)))
+        [notice] = library.take_notices(self.store)
+        self.assertIn(why, notice)
+        with self.assertRaisesRegex(Refused, "0 of 10"):
+            library.arm(self.store, self.deploy, 3, "/r", self.config)
+
+    def test_a_cancelled_countdown(self):
+        self.assertTrue(predict.reject(self.store, self.id, "you cancelled it"))
+        self.demoted("you cancelled it")
+        self.refused("settled")
+        self.assertFalse(predict.reject(self.store, self.id, "again"))
+        self.assertEqual(library.take_notices(self.store), [])
+
+    def session(self, corrected):
+        """A turn, the run it led to, and what the person said next."""
+        self.turn("look at the parser", ["Edit"], session="live")
+        self.id = self.predict(session="live")
+        self.store.run("UPDATE predictions SET turn_id=? WHERE id=?", f"t{self.n - 1}", self.id)
+        self.confirm()
+        self.turn(command="deploy-site", trace=[{"t": "gh run list", "r": "R0"}], session="live", corrected=corrected)
+
+    def test_a_corrected_run(self):
+        self.session(corrected=True)
+        predict.after_turn(self.store, "live")
+        self.assertEqual(self.outcome(), "rejected")
+        self.demoted("you corrected what it did")
+
+    def test_a_correction_that_comes_a_turn_later(self):
+        self.session(corrected=False)
+        predict.after_turn(self.store, "live")
+        self.assertEqual((self.outcome(), self.standing()[:2]), ("ran", (4, 1)))
+        self.store.run("UPDATE turns SET corrected=1 WHERE id=?", f"t{self.n}")
+        predict.after_turn(self.store, "live")
+        self.demoted("you corrected what it did")
+
+    def test_a_run_that_stands_proves_nothing(self):
+        before = self.standing()[2]
+        shown = predict.stats(self.store, 0.5)["logged"]
+        self.session(corrected=False)
+        predict.after_turn(self.store, "live")
+        self.assertEqual(self.standing()[2], before)
+        s = predict.stats(self.store, 0.5)
+        self.assertEqual((s["logged"], s["ran_by_itself"], s["rejected"]), (shown, 1, 0))
+        self.assertIn("Runs by itself", predict.describe(s))
+
+    def test_the_model_does_not_learn_from_its_own_runs(self):
+        for n in range(8):
+            self.turn("look at the parser", ["Edit"], session=f"a{n}")
+            here = f"t{self.n}"
+            self.store.run("UPDATE predictions SET ran=1, turn_id=? WHERE id=?", here, self.predict(outcome="ran", session=f"a{n}"))
+            self.turn(command="deploy-site", session=f"a{n}")
+        commands = [c["id"] for c in library.active(self.store)]
+        found = predict.events(self.store, library.active(self.store))
+        naive, honest = predict.fit(commands, found)[0], predict.fit(commands, found, predict.own_runs(self.store))[0]
+        self.assertEqual(naive.turns - honest.turns, 8)
+        self.assertLess(honest.sequence.probabilities("/r", "start", "k3")[self.deploy], naive.sequence.probabilities("/r", "start", "k3")[self.deploy])
+
+    def test_a_suggestion_turned_down_costs_nothing(self):
+        other = self.predict(shown_as="suggest")
+        self.assertFalse(predict.reject(self.store, other, "x"))
+        self.assertEqual(self.standing()[:2], (4, 1))
 
 
 class CliTest(unittest.TestCase):
