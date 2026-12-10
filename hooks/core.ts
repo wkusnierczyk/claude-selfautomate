@@ -137,6 +137,27 @@ export async function refresh($: EngineInterface, options: PluginOptions, transc
   return found
 }
 
+/** Puts the core's question to the model, and its answer to the core. Null when there is nothing to show for it. */
+export async function breakTie($: EngineInterface, options: PluginOptions, s: Snapshot): Promise<Snapshot | null> {
+  if (s.tie === null || s.tie === undefined) {
+    return null
+  }
+
+  const reply = await $.model.fork({ prompt: s.tie.prompt })
+
+  if (!reply.isAnswered) {
+    return null
+  }
+
+  const { out } = await core($, options, ['tie', String(s.tie.prediction)], 30_000, reply.text.slice(0, 200))
+
+  return parse(out)
+}
+
+export async function show($: EngineInterface, s: Snapshot): Promise<void> {
+  await update($, snapshot, () => s)
+}
+
 export function parse(text: string): Snapshot | null {
   try {
     const found = JSON.parse(text)

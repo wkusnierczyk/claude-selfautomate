@@ -100,7 +100,7 @@ class SnapshotTest(unittest.TestCase):
         for path in self.habit():
             out = json.loads(self.run_cli("turn", "--transcript", path)[1])
             self.assertEqual(out["predicted"], [])
-            self.assertEqual({k for k in out if "predict" in k or "guess" in k}, {"predicted"})
+            self.assertEqual({k for k in out if "predict" in k or "guess" in k or k == "tie" and out[k]}, {"predicted"})
         with Store() as store:
             [(name, p, shown)] = [tuple(r) for r in store.all(
                 "SELECT c.name, p, shown_as FROM predictions JOIN commands c ON c.id=cmd_id ORDER BY ts DESC LIMIT 1")]

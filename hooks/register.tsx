@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 
 import { drawBand, prefill } from './band'
-import { clearPredicted, core, loadSeen, refresh, soon } from './core'
+import { breakTie, clearPredicted, core, loadSeen, refresh, show, soon } from './core'
 import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
 import { backfill, drawPane, PANE } from './pane'
 
@@ -42,12 +42,19 @@ export const register: Register = (on, options) => {
       isRunning = false
       soon($, async () => {
         const { transcriptPath } = await $.session.info()
+        const isLate = () => isRunning || turn !== e.turnId
         const s = await refresh($, options, transcriptPath)
 
-        if (isRunning || turn !== e.turnId) {
+        if (isLate()) {
           await clearPredicted($)
         } else if (s !== null) {
           await prefill($, s)
+          const settled = await breakTie($, options, s)
+
+          // Shown in the band, and there alone: only the local model's own guess may fill the prompt box.
+          if (settled !== null && !isLate()) {
+            await show($, settled)
+          }
         }
       })
     }

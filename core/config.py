@@ -10,6 +10,7 @@ DEFAULTS = {
     "replace_unasked": False,
     "show_at": 0.5,
     "predictions": "shadow",
+    "tie_breaker": False,
 }
 
 

@@ -3,7 +3,7 @@ import json
 import sys
 import time
 
-from core import draft, ingest, library, match, policy, predict
+from core import draft, ingest, library, match, policy, predict, tiebreak
 from core import config as settings
 from core.store import Store
 
@@ -46,11 +46,12 @@ def commands(store, status):
     return out
 
 
-def snapshot(store, predicted=()):
+def snapshot(store, predicted=(), tie=None):
     found, active = drafts(store), commands(store, library.ACTIVE)
     armed = sum(1 for c in active if c["level"] >= 3 and c["opted_in"])
     return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
-            "retired": commands(store, library.RETIRED), "armed": armed, "registered": bool(store.get_meta("registered"))}
+            "retired": commands(store, library.RETIRED), "armed": armed, "registered": bool(store.get_meta("registered")),
+            "tie": tie}
 
 
 def status_line(s):
@@ -75,6 +76,9 @@ def add_arguments(sub):
     p = sub.add_parser("turn", help="after a turn: capture it, and print the snapshot")
     p.add_argument("--transcript", default="", metavar="FILE")
     p.set_defaults(run=_turn)
+    p = sub.add_parser("tie", help="the model's answer, on standard input, to the question about a prediction")
+    p.add_argument("prediction", type=int)
+    p.set_defaults(run=_tie)
     p = sub.add_parser("snapshot", help="print what the mod draws, as JSON")
     p.set_defaults(run=lambda _: _print(lambda store, config: snapshot(store)))
     p = sub.add_parser("status", help="print the library and the drafts")
@@ -82,33 +86,48 @@ def add_arguments(sub):
 
 
 def _predict(store, config, session):
-    """The guess after a turn, with what the policy lets it do; nothing in shadow mode, where it is only logged."""
+    """([the guess after a turn, with what the policy lets it do], the question to the model or None).
+
+    Neither in shadow mode, where the guess is only logged.
+    """
     found = predict.after_turn(store, session, "shadow")
     if not found or config["predictions"] != "show":
-        return []
+        return [], None
+    tie = tiebreak.question(store, config, found)
+    if tie:
+        return [], tie
     command = library.get(store, found["command"])
     # The core says what may be done at an idle prompt; whether the prompt is idle, the mod knows when it acts.
     command["level"] = library.level_now(command)
     action = policy.decide(found, command, policy.State(idle=True), config["show_at"])
     if action == policy.NONE:
-        return []
+        return [], None
     store.run("UPDATE predictions SET shown_as=? WHERE id=?", action, found["id"])
-    return [{"id": found["id"], "command": found["command"], "p": found["p"], "reason": found["reason"], "layer": found["layer"], "action": action}]
+    return [{"id": found["id"], "command": found["command"], "p": found["p"], "reason": found["reason"], "layer": found["layer"], "action": action}], None
 
 
 def _turn(args):
     def act(store, config):
-        predicted = []
+        predicted, tie = [], None
         if args.transcript and not ingest.is_off():
             try:
                 turns = ingest.ingest(store, args.transcript, config)
                 ingest.tidy(store, config)
                 library.sync(store, config)
                 if turns:
-                    predicted = _predict(store, config, turns[-1].session)
+                    predicted, tie = _predict(store, config, turns[-1].session)
             except Exception as e:  # noqa: BLE001, what is already known is still worth showing
                 ingest.log_failure(e)
-        return snapshot(store, predicted)
+        return snapshot(store, predicted, tie)
+    return _print(act)
+
+
+def _tie(args):
+    text = sys.stdin.read(200)
+
+    def act(store, config):
+        found = tiebreak.answer(store, config, args.prediction, text)
+        return snapshot(store, [found] if found else [])
     return _print(act)
 
 

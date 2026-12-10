@@ -54,6 +54,8 @@ export type Snapshot = {
   retired: Command[]
   armed: number
   registered: boolean
+  /** A question to put to the model about the last turn, whose answer goes back to the core. */
+  tie: { prediction: number; prompt: string } | null
 }
 
 declare module 'claude-code' {
