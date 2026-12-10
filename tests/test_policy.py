@@ -50,7 +50,7 @@ class ArmedTest(unittest.TestCase):
     def test_all_of_it_is_needed(self):
         self.assertTrue(is_armed(self.GOOD, RULES))
         self.assertTrue(is_armed({**self.GOOD, "risk": "R1", "level": 3}, RULES))
-        for change in ({"opted_in": 0}, {"opted_in": None}, {"opted_in": "1"}, {"opted_in": 2}, {"level": 2}, {"level": None}, {"level": 5}, {"risk": "R2"},
+        for change in ({"opted_in": 0}, {"opted_in": None}, {"opted_in": "1"}, {"opted_in": 2}, {"level": 2}, {"level": None}, {"level": 5}, {"risk": "R2"}, {"risk": "R1"},
                        {"risk": None}, {"record": (9, 9)}, {"record": (10, 8)}, {"record": (0, 0)}, {"record": None}, {"record": (100, 89)}):
             self.assertFalse(is_armed({**self.GOOD, **change}, RULES), change)
         for missing in self.GOOD:
@@ -65,6 +65,37 @@ class ArmedTest(unittest.TestCase):
                          ["6 more predictions in this repository (4 of 10 so far)", "a precision of 0.9 (3 of 4 right so far)"])
         self.assertEqual(unearned({"risk": "R2", "risk_by": "git push", "record": (50, 50)}, RULES), ["it is R2, because of git push, and that class never runs by itself"])
         self.assertEqual(unearned(self.GOOD, RULES), [])
+
+
+class RunTest(unittest.TestCase):
+    """What runs by itself, with every condition of the state tried in every combination."""
+
+    GOOD = {"idle": True, "auto_on": True, "repo_allowed": True, "permissions_bypassed": False, "auto_ran_this_turn": False, "turn_was_auto": False}
+
+    def setUp(self):
+        self.addCleanup(setattr, policy, "HIGHEST", policy.HIGHEST)
+        policy.HIGHEST = 4
+
+    def test_only_the_one_good_state_runs(self):
+        ran = 0
+        for values in itertools.product((True, False), repeat=len(self.GOOD)):
+            state = dict(zip(self.GOOD, values))
+            for risk, level, opted, record, layer in itertools.product(("R0", "R1", "R2"), range(5), (0, 1), ((10, 10), (9, 9)), (1, 2)):
+                action = decide({"p": 0.9, "layer": layer}, {"risk": risk, "level": level, "opted_in": opted, "record": record}, State(**state), RULES)
+                may = state == self.GOOD and opted and record == (10, 10) and layer == 1 and level == min(level, policy.cap(risk))
+                if RANK[action] > 2:
+                    ran += 1
+                    self.assertTrue(may and level == RANK[action], (state, risk, level, opted, record, layer))
+                elif level > 2 and may:
+                    self.fail(f"held back for no reason: {risk} {level}")
+        self.assertEqual(ran, 3, "R0 at 3 and 4, R1 at 3")
+
+    def test_odd_values_in_the_state_forbid(self):
+        for field in self.GOOD:
+            for odd in (None, 1, 0, "yes", "", [1]):
+                state = State(**{**self.GOOD, field: odd})
+                action = decide({"p": 0.9, "layer": 1}, {"risk": "R0", "level": 4, "opted_in": 1, "record": (10, 10)}, state, RULES)
+                self.assertLess(RANK[action], 3, (field, odd))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,142 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from core import auto, cli, library, policy
+from core.library import Refused
+from core.store import Store
+from tests.test_predict import History
+
+
+class SwitchTest(History):
+    def test_it_is_off_until_turned_on_and_allows_one_repository(self):
+        self.assertEqual(auto.switch(self.store), {"on": False, "repos": []})
+        self.assertEqual(auto.turn_on(self.store, "/r"), {"on": True, "repos": ["/r"]})
+        auto.turn_on(self.store, "/q")
+        self.assertEqual(auto.forbid(self.store, "/r"), {"on": True, "repos": ["/q"]})
+        self.assertEqual(auto.turn_off(self.store), {"on": False, "repos": ["/q"]})
+        with self.assertRaises(Refused):
+            auto.turn_on(self.store, "")
+
+    def test_a_broken_value_is_off(self):
+        for value in (None, True, [], {"on": True}, {"on": "yes", "repos": ["/r"]}, {"on": 1, "repos": []}, {"on": True, "repos": "/r"}):
+            self.store.set_meta("auto", value)
+            self.assertFalse(auto.switch(self.store)["on"], value)
+
+    def test_the_state_forbids_what_it_is_not_told(self):
+        auto.turn_on(self.store, "/r")
+        self.assertTrue(auto.state(self.store, "/r", "default", "person").lets_run())
+        for repo, mode, by in [("", "default", "person"), ("/q", "default", "person"), ("/r", "", "person"), ("/r", "bypassPermissions", "person"),
+                               ("/r", "someNewMode", "person"), ("/r", None, "person"), ("/r", "default", ""), ("/r", "default", "auto"), ("/r", "default", None)]:
+            self.assertFalse(auto.state(self.store, repo, mode, by).lets_run(), (repo, mode, by))
+
+
+class ConfirmTest(History):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, policy, "HIGHEST", policy.HIGHEST)
+        policy.HIGHEST = 4
+        for k in range(10):
+            self.predict("accepted", session="past")
+        self.store.run("UPDATE commands SET risk='R0', level=4, opted_in=1 WHERE id=?", self.deploy)
+        auto.turn_on(self.store, "/r")
+        self.id = self.predict()
+
+    def predict(self, outcome="", shown_as="immediate", session="s", repo="/r", p=0.9, layer=1, shown=None):
+        self.n += 1
+        return self.store.run(
+            "INSERT INTO predictions(ts, session, repo, turn_id, cmd_id, p, layer, shown_as, outcome, shown) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            self.n, session, repo, f"p{self.n}", self.deploy, p, layer, shown_as, outcome, time.time() if shown is None else shown).lastrowid
+
+    def confirm(self, prediction=None, repo="/r", mode="default", by="person"):
+        return auto.confirm(self.store, prediction or self.id, repo, mode, by, self.config)
+
+    def refused(self, why, **kw):
+        with self.assertRaisesRegex(Refused, why):
+            self.confirm(**kw)
+
+    def test_yes_once(self):
+        self.assertEqual(self.confirm(), {"name": "deploy-site", "invocation": "/selfautomate-library:deploy-site"})
+        self.refused("settled")
+
+    def test_the_switch_thrown_after_the_prediction_stops_it(self):
+        auto.turn_off(self.store)
+        self.refused("may not run")
+
+    def test_everything_is_looked_at_again(self):
+        for why, kw in [("may not run", {"mode": "bypassPermissions"}), ("may not run", {"mode": ""}), ("may not run", {"by": "auto"}), ("out of date", {"repo": "/q"}),
+                        ("settled", {"prediction": 999})]:
+            self.refused(why, **kw)
+        for change, why in [("opted_in=0", "may not run"), ("level=2", "may not run"), ("risk='R2'", "may not run"), ("risk='R1', level=4", "may not run"), ("level=3", "needs its countdown"),
+                            ("status='retired'", "not in the library"), ("scope='project', repo='/q'", "not in the library")]:
+            before = dict(self.store.one("SELECT * FROM commands WHERE id=?", self.deploy))
+            self.store.run(f"UPDATE commands SET {change} WHERE id=?", self.deploy)
+            self.refused(why)
+            self.store.run("UPDATE commands SET opted_in=?, level=?, risk=?, status=?, scope=?, repo=? WHERE id=?",
+                           *(before[k] for k in ("opted_in", "level", "risk", "status", "scope", "repo")), self.deploy)
+        self.confirm()
+
+    def test_a_file_changed_since_stops_it(self):
+        path = Path(library.get(self.store, self.deploy)["path"])
+        path.write_text(path.read_text() + "\nAnd push.\n")
+        self.refused("may not run")
+
+    def test_only_the_newest_fresh_unsettled_prediction(self):
+        self.predict()
+        self.refused("out of date")
+        for shown in (time.time() - 3600, time.time() + 3600, 0):
+            self.refused("out of date", prediction=self.predict(shown=shown))
+        for shown_as in ("shadow", "suggest", "prefill", "tie"):
+            self.refused("settled", prediction=self.predict(shown_as=shown_as))
+        self.refused("settled", prediction=self.predict(outcome="ignored"))
+        self.refused("may not run", prediction=self.predict(layer=2))
+        self.refused("may not run", prediction=self.predict(p=0.3))
+
+    def test_a_command_with_parameters_is_left_to_the_person(self):
+        library.set_record(self.store, self.deploy, template={"text": "deploy {text}", "parts": [], "params": [{"name": "text"}]})
+        self.refused("needs its parameters")
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        patch = mock.patch.dict(os.environ, {"SELFAUTOMATE_HOME": d.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("CLAUDECODE", None)
+
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(list(argv))
+        return code, out.getvalue()
+
+    def test_the_switch(self):
+        self.assertIn("is off", self.run_cli("auto", "status")[1])
+        self.assertIn("allowed in this repository", self.run_cli("auto", "on", "--repo", "/r")[1])
+        self.assertIn("not allowed in this repository", self.run_cli("auto", "status", "--repo", "/q")[1])
+        self.assertIn("is off", self.run_cli("auto", "off")[1])
+
+    def test_from_a_sessions_own_tools_it_can_only_be_turned_off(self):
+        with Store() as store:
+            auto.turn_on(store, "/q")
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            code, out = self.run_cli("auto", "on", "--repo", "/r")
+            self.assertEqual((code, "Only a person" in out), (1, True))
+            answer = json.loads(self.run_cli("arm", "1", "3", "--repo", "/r")[1])
+            self.assertIn("Only a person", answer["error"])
+            self.assertIn("is off", self.run_cli("auto", "off")[1])
+
+    def test_confirm_answers_as_the_mod_expects(self):
+        self.assertFalse(json.loads(self.run_cli("confirm", "1")[1])["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

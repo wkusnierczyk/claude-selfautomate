@@ -183,7 +183,9 @@ export function line(s: Snapshot): string | undefined {
     return undefined
   }
 
-  return `sa: ${s.drafts.length} ${s.drafts.length === 1 ? 'draft' : 'drafts'} · ${s.armed} armed`
+  const off = s.armed > 0 && !(s.auto?.on && s.auto.here) ? ' (auto off)' : ''
+
+  return `sa: ${s.drafts.length} ${s.drafts.length === 1 ? 'draft' : 'drafts'} · ${s.armed} armed${off}`
 }
 
 /** An action that answers `{ ok, result | error }`: runs it, says what it came to, and redraws. */

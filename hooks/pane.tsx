@@ -198,6 +198,16 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
           onPress={() => backfill($, options)}
         />
       )}
+      {s !== null && s.library.some(c => c.cap > 2) && (
+        <Box columnGap={1} flexWrap="wrap">
+          <Text>
+            Auto mode: {!s.auto?.on ? 'off everywhere' : s.auto.here ? 'on, and allowed here' : 'on, but not allowed here'}
+          </Text>
+          {s.auto?.on && !isBusy && <Button key="auto-off" label="Turn off everywhere" variant="primary" onPress={() => auto($, options, 'off')} />}
+          {!(s.auto?.on && s.auto.here) && !isBusy && <Button key="auto-on" label="Allow here" onPress={() => auto($, options, 'on')} />}
+          {s.auto?.on && s.auto.here && !isBusy && <Button key="auto-forbid" label="Forbid here" onPress={() => auto($, options, 'forbid')} />}
+        </Box>
+      )}
       {group('Predicted now', (s?.predicted ?? []).map(p => (
         <Text>
           {s?.library.find(c => c.id === p.command)?.name ?? ''} <Text dimColor>{p.p.toFixed(2)} · {p.reason}</Text>
@@ -249,6 +259,15 @@ export async function backfill($: EngineInterface, options: PluginOptions): Prom
   await refresh($, options)
 
   return said
+}
+
+async function auto($: EngineInterface, options: PluginOptions, word: string): Promise<void> {
+  await busy($, async () => {
+    const { out, error } = await core($, options, ['auto', word, '--repo', await repository($)])
+
+    return out.trim() || error
+  })
+  await refresh($, options)
 }
 
 const YES = 'Yes, let it run by itself'

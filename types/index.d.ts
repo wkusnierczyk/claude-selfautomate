@@ -59,6 +59,8 @@ export type Snapshot = {
   retired: Command[]
   armed: number
   registered: boolean
+  /** Auto mode's switch, and whether this repository is on its list. */
+  auto: { on: boolean; here: boolean }
   /** What the person should hear of, once. */
   notices: string[]
   /** A question to put to the model about the last turn, whose answer goes back to the core. */

@@ -383,32 +383,38 @@ def add_arguments(sub):
     p.add_argument("--name")
     p.add_argument("--scope", choices=(USER, PROJECT), default=USER)
     p.add_argument("--repo", default="", help="the repository, for --scope project")
-    p.set_defaults(run=_run(lambda store, a: accept(store, a.cluster, a.scope, a.repo, a.name)))
+    p.set_defaults(run=answering(lambda store, a: accept(store, a.cluster, a.scope, a.repo, a.name)))
     p = sub.add_parser("dismiss", help="stop offering a cluster")
     p.add_argument("cluster", type=int)
-    p.set_defaults(run=_run(lambda store, a: dismiss(store, a.cluster)))
+    p.set_defaults(run=answering(lambda store, a: dismiss(store, a.cluster)))
     p = sub.add_parser("remove", help="take a command out of the library")
     p.add_argument("command", type=int)
-    p.set_defaults(run=_run(lambda store, a: remove(store, a.command)))
+    p.set_defaults(run=answering(lambda store, a: remove(store, a.command)))
     p = sub.add_parser("level", help="what may happen when the command is predicted: " + ", ".join(f"{n} {name}" for n, name in enumerate(LEVEL_NAMES)))
     p.add_argument("command", type=int)
     p.add_argument("level", type=int)
-    p.set_defaults(run=_run(lambda store, a: set_level(store, a.command, a.level)))
+    p.set_defaults(run=answering(lambda store, a: set_level(store, a.command, a.level)))
     p = sub.add_parser("arm", help="let a command run by itself when predicted: level 3 with a countdown, 4 at once")
     p.add_argument("command", type=int)
     p.add_argument("level", type=int)
     p.add_argument("--repo", default="", help="the repository whose track record counts")
-    p.set_defaults(run=_run(lambda store, a: arm(store, a.command, a.level, a.repo)))
+    p.set_defaults(run=answering(_arm))
     p = sub.add_parser("snooze", help="do not offer a command for some days")
     p.add_argument("command", type=int)
     p.add_argument("--days", type=int, default=7)
-    p.set_defaults(run=_run(lambda store, a: snooze(store, a.command, a.days)))
+    p.set_defaults(run=answering(lambda store, a: snooze(store, a.command, a.days)))
     for name, act, about in (("retire", retire, "take a command out of use, and keep it"), ("restore", restore, "bring a retired command back")):
         p = sub.add_parser(name, help=about)
         p.add_argument("command", type=int)
-        p.set_defaults(run=_run(lambda store, a, act=act: act(store, a.command)))
+        p.set_defaults(run=answering(lambda store, a, act=act: act(store, a.command)))
     p = sub.add_parser("register", help="install the library as a plugin, once")
-    p.set_defaults(run=_run(_register))
+    p.set_defaults(run=answering(_register))
+
+
+def _arm(store, args):
+    from core.auto import only_a_person  # it imports this module
+    only_a_person()
+    return arm(store, args.command, args.level, args.repo)
 
 
 def _register(store, _):
@@ -425,7 +431,8 @@ def dismiss(store, cluster_id):
     return {"dismissed": cluster_id}
 
 
-def _run(act):
+def answering(act):
+    """Runs a verb and prints `{ok, result}`, or `{ok, error}` when it is refused."""
     def run(args):
         from core.store import Store
         with Store() as store:
