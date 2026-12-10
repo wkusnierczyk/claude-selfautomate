@@ -39,9 +39,13 @@ export type Command = Row & {
   lacks: string[]
   /** Seconds since the epoch until which it is not offered; 0 when it is. */
   snoozed_until: number
+  /** Why the panel proposes to retire it; empty when it does not. */
+  advice: string
   /** Whether it may run by itself in this repository. */
   armed: boolean
 }
+
+export type Side = ['draft' | 'command', number]
 
 export type Prediction = {
   id: number
@@ -61,6 +65,12 @@ export type Snapshot = {
   drafts: Draft[]
   retired: Command[]
   armed: number
+  /** Pairs that may be one intent, the likeliest first. */
+  overlaps: { a: Side; b: Side; likeness: number }[]
+  /** Standing instructions the person keeps giving, better kept in CLAUDE.md than as a command. */
+  rules: { cluster: number; text: string; runs: number; sessions: number }[]
+  /** Commands that keep following each other. */
+  macros: { first: string; second: string; times: number; share: number }[]
   registered: boolean
   /** Auto mode's switch, and whether this repository is on its list. */
   auto: { on: boolean; here: boolean }

@@ -64,7 +64,7 @@ class StoreTest(unittest.TestCase):
     def test_expiry_keeps_the_summaries(self):
         store = self.open()
         with store.write():
-            store.run("INSERT INTO clusters VALUES(7,'{}','{}',2,0,1,1,0,0,0,'open')")
+            store.run("INSERT INTO clusters VALUES(7,'{}','{}',2,0,1,1,0,0,0,'open',0)")
         put(store, 1, ts=0, cluster=7)
         put(store, 2, ts=100 * DAY, cluster=7)
         self.assertEqual(store.expire(now=100 * DAY), 1)
@@ -122,6 +122,7 @@ class StoreTest(unittest.TestCase):
         columns = [r["name"] for r in store.all("PRAGMA table_info(predictions)")]
         store.run("DROP TABLE drafts")
         store.run("DROP INDEX predictions_turn")
+        store.run("ALTER TABLE clusters DROP COLUMN by_wording")
         for column in ("reason", "shown", "ran"):
             store.run(f"ALTER TABLE predictions DROP COLUMN {column}")
         store.run("PRAGMA user_version=1")
@@ -139,6 +140,7 @@ class StoreTest(unittest.TestCase):
             store.put_turn(turn, normalise("x"), "[]", ["x"])
             store.run("INSERT INTO commands(name, scope, path, risk, level, opted_in, status, sidecar_json) VALUES('x','user','/x','R0',4,1,'active','{\"a\": 1}')")
             store.run("INSERT INTO transcripts VALUES('/t', 5, '', 9)")
+        store.run("ALTER TABLE clusters DROP COLUMN by_wording")
         store.run("PRAGMA user_version=4")
         store.close()
         with Store(self.path) as again:

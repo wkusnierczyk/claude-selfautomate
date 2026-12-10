@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-VERSION = 5
+VERSION = 6
 KEEP_TURNS_DAYS = 90
 DAY = 86400
 
@@ -24,7 +24,7 @@ CREATE INDEX turns_cluster ON turns(cluster_id, ts);
 CREATE TABLE clusters(
   id INTEGER PRIMARY KEY, centroid_json TEXT NOT NULL, trace_json TEXT NOT NULL, support INTEGER NOT NULL,
   expired INTEGER NOT NULL DEFAULT 0, sessions INTEGER NOT NULL, days INTEGER NOT NULL, first_seen REAL NOT NULL,
-  last_seen REAL NOT NULL, value REAL NOT NULL, status TEXT NOT NULL);
+  last_seen REAL NOT NULL, value REAL NOT NULL, status TEXT NOT NULL, by_wording INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE commands(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, repo TEXT NOT NULL DEFAULT '', cluster_id INTEGER,
   path TEXT NOT NULL, risk TEXT NOT NULL, level INTEGER NOT NULL, opted_in INTEGER NOT NULL DEFAULT 0,
@@ -55,6 +55,7 @@ _MIGRATIONS = {
         "DELETE FROM transcripts", "DELETE FROM drafts",
         """UPDATE commands SET risk='R2', opted_in=0, sidecar_json=json_set(sidecar_json, '$.unproven', json('true'),
            '$.risk_by', 'a verdict of an older version', '$.edited', CAST(strftime('%s','now') AS REAL))"""],
+    5: ["ALTER TABLE clusters ADD COLUMN by_wording INTEGER NOT NULL DEFAULT 0"],
 }
 
 

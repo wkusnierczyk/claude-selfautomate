@@ -548,3 +548,32 @@ test('a worded draft can be tried out, and its result is shown', async ($, on) =
   expect(await ui.find({ key: 'verify:draft:7' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('upkeep proposes, and each proposal is one action of the person', async ($, on) => {
+  const asked = engine(on, {
+    snapshot: {
+      ...EMPTY, drafts: [DRAFT], library: [{ ...COMMAND, advice: 'unused for 40 days' }, { ...COMMAND, id: 5, name: 'second', path: '/lib/y/SKILL.md' }],
+      overlaps: [{ a: ['draft', 7], b: ['command', 3], likeness: 0.91 }, { a: ['command', 3], b: ['command', 5], likeness: 0.85 }],
+      rules: [{ cluster: 12, text: 'always use uv', runs: 4, sessions: 3 }], macros: [{ first: 'list-pulls', second: 'second', times: 5, share: 0.83 }],
+    },
+  })
+  const copied: string[] = []
+  on('ui.copy', (_: any, e: any) => { copied.push(e.text); return { value: { isCopied: true } } })
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(await texts(ui)).toContain('draft update-changelog and list-pulls')
+  for (const [key, args] of [
+    ['merge:draft:7:command:3', ['merge', 'draft:7', 'command:3']], ['merge:command:5:command:3', ['merge', 'command:5', 'command:3']], ['no-rule:12', ['dismiss', '12']],
+  ] as const) {
+    asked.core.length = 0
+    await $.ui.press({ plugin: 'selfautomate', key })
+    expect(asked.core[0]).toEqual(args)
+  }
+  await $.ui.press({ plugin: 'selfautomate', key: 'copy:12' })
+  expect(copied).toEqual(['- always use uv'])
+  await $.ui.press({ plugin: 'selfautomate', key: 'macro:list-pulls:second' })
+  expect(asked.filled).toEqual(['Write one skill that does what /lib/x/SKILL.md says and then what /lib/y/SKILL.md says. '])
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
+  expect(await texts(ui)).toContain('Retire it? It is unused for 40 days.')
+  await ui.unmount()
+})

@@ -3,7 +3,7 @@ import json
 import sys
 import time
 
-from core import auto, draft, ingest, library, match, policy, predict, tiebreak
+from core import auto, draft, ingest, library, match, policy, predict, tiebreak, upkeep
 from core import config as settings
 from core.store import Store
 
@@ -57,8 +57,12 @@ def snapshot(store, config, repo="", predicted=(), tie=None, notices=()):
     """`repo`: where the session is. The track records shown are that repository's, and so is what counts as armed."""
     found, active = drafts(store), commands(store, library.ACTIVE, repo, config)
     armed = sum(c["armed"] for c in active)
+    advice = upkeep.to_retire(store, config)
+    for c in active:
+        c["advice"] = advice.get(c["id"], "")
     return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
             "retired": commands(store, library.RETIRED, repo, config), "armed": armed, "registered": bool(store.get_meta("registered")),
+            "overlaps": upkeep.overlaps(store, found, library.active(store))[:5], "rules": upkeep.rules(store), "macros": upkeep.macros(store),
             "tie": tie, "notices": list(notices),
             "auto": {"on": auto.switch(store)["on"], "here": bool(repo) and repo in auto.switch(store)["repos"]}}
 
