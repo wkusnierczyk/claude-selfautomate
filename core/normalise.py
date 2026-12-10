@@ -22,11 +22,17 @@ _TOKENS = re.compile("|".join([
 ]), re.S)
 
 # `name: value`, where the name says the value is secret. Only the value is masked.
+_VALUE = r"""(?:"[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"',;]{4,})"""
+_TELLING = r"""(?:[A-Za-z0-9]*pass(?:word|wd|phrase|code)?|pwd|secret|token|api[_-]?key|apikey|credentials?|auth|(?:[A-Za-z0-9]+[_-])+key)"""
 _ASSIGNED = re.compile(
-    r"""((?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key"""
-    r"""|private[_-]?key|credentials?|auth)(?:[_-][A-Za-z0-9]+)*["']?(?:\s*[=:]\s*|\s+is\s+(?=\S*\d)))(["']?)([^\s"',;]{4,})\2""", re.I)
-_OPTION = re.compile(r"""(--?(?:pass(?:word)?|token|secret|api-?key|auth)[ =])(["']?)([^\s"']{4,})\2""", re.I)
-_BEARER = re.compile(r"(\b(?:bearer|basic)\s+)([A-Za-z0-9+/._~=-]{12,})", re.I)
+    r"""((?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*""" + _TELLING + r"""(?:[_-][A-Za-z0-9]+)*["']?(?:\s*[=:]\s*|\s+is\s+(?=["']|\S*\d)))""" + _VALUE, re.I)
+# The same with no sign between them, where the value looks like one: "the password hunter2".
+_BESIDE = re.compile(r"""(\b(?:password|passphrase|passwd|secret|token|api[ _-]?key)\s+)(?=["']?\S*\d)(?=["']?\S*[A-Za-z])""" + _VALUE, re.I)
+_OPTION = re.compile(r"""(--?(?:[a-z]+-)*(?:pass(?:word|phrase)?|token|secret|api-?key|auth|key|otp)[ =])""" + _VALUE, re.I)
+# Programs that take a login or a password right after a short option.
+_LOGIN = re.compile(r"(\b(?:curl|wget|http|https)\b[^\n|;]*?\s(?:-u|--user|-a)[ =]?)" + _VALUE, re.I)
+_SHORT = re.compile(r"(\b(?:mysql|mysqldump|mariadb|mongosh?|psql|redis-cli|sshpass)\b[^\n|;]*?\s-[pa] ?)(?!\d+\b)" + _VALUE, re.I)
+_BEARER = re.compile(r"(\b(?:bearer|basic|authorization:(?:\s*[a-z]+)?)\s+)([A-Za-z0-9+/._~=-]{12,})", re.I)
 _URL_LOGIN = re.compile(r"(\b[a-z][a-z0-9+.-]*://)([^\s/@:]*:[^\s/@]+)@", re.I)
 _URL_SECRET = re.compile(r"([?&#](?:[\w-]*(?:token|key|secret|sig|signature|password|auth|code)|k)=)([^\s&#]{4,})", re.I)
 _BLOB = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/_=-])")
@@ -49,8 +55,8 @@ def mask(text):
     text = _URL_LOGIN.sub(lambda m: f"{m.group(1)}{SECRET}@", text)
     text = _URL_SECRET.sub(lambda m: m.group(1) + SECRET, text)
     text = _BEARER.sub(lambda m: m.group(1) + SECRET, text)
-    text = _OPTION.sub(lambda m: m.group(1) + SECRET, text)
-    text = _ASSIGNED.sub(lambda m: m.group(1) + SECRET, text)
+    for pattern in (_LOGIN, _SHORT, _OPTION, _ASSIGNED, _BESIDE):
+        text = pattern.sub(lambda m: m.group(1) + SECRET, text)
     return _BLOB.sub(lambda m: SECRET if _random_looking(m.group(0)) else m.group(0), text)
 
 

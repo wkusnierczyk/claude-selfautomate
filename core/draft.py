@@ -30,7 +30,7 @@ def inert(text, limit, names=()):
     becomes its placeholder.
     """
     text = "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs", "Cn"))
-    text = re.sub(r"!(?=\s*`)", "", text)
+    text = re.sub(r"!+(?=\s*[`{$])", "", text)                   # before a parameter too: it can turn out empty
     text = re.sub(r"(`{3,}|~{3,})[^\n`]*", r"\1", text)          # a fence's opening line, with any `!` on it
     text = re.sub(r"(^|[\s(\[\"'`])@(?=[\w./~\"-])", r"\1", text)   # file references
     text = re.sub(r"\$\{", "$ {", text)
@@ -42,6 +42,15 @@ def inert(text, limit, names=()):
     for name in names:
         text = text.replace("{" + name + "}", f"${name}")
     return text
+
+
+# What Claude Code acts on in a skill's body before the model reads it, looked for in the finished file: whatever
+# `inert` may have missed, or two harmless pieces may have made together, stops the draft here.
+_LIVE = re.compile(r"!\s*(\$\w+\s*)*`|^[ \t]*(`{3,}|~{3,})[^\n]*!|(^|[\s(\[\"'`])@[\w./~\"-]|(?<!\\)\$(\d|ARGUMENTS|\{)", re.M)
+
+
+class Live(ValueError):
+    """A draft came out with something in it that would run or expand."""
 
 
 def slug(words):
@@ -115,8 +124,11 @@ def build(found, words=None):
         body += ["## Keep in mind", ""] + [f"- {_one_line(n, MAX_STEP + 50)}" for n in notes] + [""]
     if level == risk.R2:
         body += ["This reaches outside the work tree. If what to act on is unclear, ask before acting.", ""]
+    text = render(meta, body)
+    if _LIVE.search(text.split("\n---\n", 1)[1]):
+        raise Live(f"the draft of cluster {found['cluster']} would run something as it loads")
     return {
-        "name": propose_name(template, found["samples"], f"request-{found['cluster']}"), "text": render(meta, body), "title": title,
+        "name": propose_name(template, found["samples"], f"request-{found['cluster']}"), "text": text, "title": title,
         "summary": _one_line(about, 200), "source": "model" if words else "template", "template": template.as_dict() if template else None,
         "risk": level, "risk_by": by, "rules": rules, "once": once, "tools": sorted({i["t"] for t in found["traces"] for i in t}),
         "evidence": {k: found[k] for k in ("cluster", "support", "sessions", "days", "first_seen", "last_seen", "value", "turns", "repos", "files")},

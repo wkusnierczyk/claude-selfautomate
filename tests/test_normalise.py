@@ -21,6 +21,12 @@ IN_CONTEXT = {
     "password=hunter22": "hunter22", "the password is hunter22": "hunter22", 'DB_PASSWORD: "hunter22"': "hunter22",
     "curl --token hunter22 x": "hunter22", "Authorization: Bearer abcdef123456789": "abcdef123456789",
     "postgres://bob:hunter22@db.local/x": "hunter22", "https://x.org/a?access_token=hunter22&b=1": "hunter22",
+    "PGPASSWORD=hunter22 psql": "hunter22", 'password="correct horse battery"': "horse", "passphrase: 'correct horse battery'": "horse",
+    "OPENAI_KEY=0123456789abcdef0123456789abcdef": "0123456789abcdef", "ENCRYPTION_KEY: 0123456789abcdef": "0123456789abcdef",
+    "Authorization: token 0123456789abcdef0123456789abcdef01234567": "0123456789abcdef", "curl -u admin:hunter22 x.org": "hunter22",
+    "curl -s --user admin:hunter22 x.org": "hunter22", "mysql -uroot -phunter22 db": "hunter22", "sshpass -p hunter22 ssh x": "hunter22",
+    "use the password hunter22 for it": "hunter22", "the api key abc123def": "abc123def", "x --api-key hunter22": "hunter22", "x --otp 123456": "123456",
+    "set AWS_SECRET_ACCESS_KEY=hunter22": "hunter22", "dbpass = hunter22": "hunter22",
     "https://x.org/r#k=hunter22": "hunter22", "MY_API_KEY_PROD = hunter22": "hunter22",
 }
 
@@ -47,7 +53,8 @@ class MaskTest(unittest.TestCase):
                 self.assertNotIn(secret, normal.masked + normal.text + repr(normal.slots))
 
     def test_ordinary_text_is_left_alone(self):
-        for text in ["update the password page", "the token count is high", "the token is expired", "run pytest -k foo",
+        for text in ["update the password page", "the token count is high", "the token is expired", "add a primary key to the table", "press any key to go on",
+                     "the password field is too small", "fix the token refresh", "curl the page and save it", "ssh -p 2222 host", "the key: look at the log", "run pytest -k foo",
                      "0123456789abcdef0123456789abcdef01234567", "src/components/very-long-directory-name/AnotherLongName1.tsx",
                      "123e4567-e89b-12d3-a456-426614174000"]:
             with self.subTest(text):
