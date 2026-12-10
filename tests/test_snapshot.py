@@ -1,0 +1,96 @@
+import contextlib
+import io
+import json
+import os
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from core import cli, config, draft, library, snapshot
+from core.capture import Turn
+from core.cluster import DAY, Miner
+from core.store import Store
+from tests.transcripts import Transcript
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class SnapshotTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        self.config = {**config.DEFAULTS, "library_dir": os.path.join(d.name, "lib")}
+        env = {"SELFAUTOMATE_HOME": os.path.join(d.name, "home"), "SELFAUTOMATE_CONFIG": json.dumps(self.config), "GIT_CONFIG_GLOBAL": os.devnull}
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def fill(self, store, what="changelog", risk="R1", runs=3):
+        for day in range(runs):
+            found = Miner(store).add(Turn(id=f"{what}{day}", session=f"s{day}", ts=1.7e9 + day * DAY, kind="request", repo="/r",
+                                          prompt=f"update the {what} for 2.{day}.0", files=["*.md"], trace=[{"t": "Edit", "r": risk}]))
+        return found
+
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(list(argv))
+        return code, out.getvalue()
+
+    def test_drafts_and_library(self):
+        with Store() as store:
+            first = self.fill(store)
+            self.fill(store, "readme", runs=5)
+            s = snapshot.snapshot(store)
+            self.assertEqual([d["name"] for d in s["drafts"]], ["update-readme", "update-changelog"])
+            d = s["drafts"][1]
+            self.assertEqual((d["cluster"], d["params"], d["risk"], d["risk_by"], d["files"], d["why"]["runs"]), (first, ["version"], "R1", "Edit", ["*.md"], 3))
+            library.accept(store, first, config=self.config)
+            s = snapshot.snapshot(store)
+            self.assertEqual([d["name"] for d in s["drafts"]], ["update-readme"])
+            c = s["library"][0]
+            self.assertEqual((c["name"], c["level"], c["cap"], c["opted_in"], c["params"]), ("update-changelog", 1, 3, False, ["version"]))
+            self.assertEqual(snapshot.status_line(s), "sa: 1 draft · 0 armed")
+
+    def test_a_stored_level_above_the_cap_is_never_shown(self):
+        with Store() as store:
+            library.accept(store, self.fill(store, risk="R2"), config=self.config)
+            store.run("UPDATE commands SET level=4, opted_in=1")
+            s = snapshot.snapshot(store)
+            self.assertEqual((s["library"][0]["level"], s["armed"]), (2, 0))
+            store.run("UPDATE commands SET risk='R9'")
+            self.assertEqual(snapshot.snapshot(store)["library"][0]["level"], 0)
+
+    def test_a_kept_draft_is_shown_rather_than_a_new_one(self):
+        with Store() as store:
+            cluster = self.fill(store)
+            draft.make(store, cluster, self.config, ask=lambda *_: {"title": "T", "description": "D", "steps": ["s"], "notes": []})
+            d = snapshot.snapshot(store)["drafts"][0]
+            self.assertEqual((d["title"], d["source"]), ("T", "model"))
+
+    def test_after_a_turn(self):
+        t = Transcript()
+        t.prompt("update the changelog")
+        t.bash("git log")
+        path = t.write(os.path.join(self.dir, "p", "s.jsonl"))
+        code, out = self.run_cli("turn", "--transcript", path)
+        self.assertEqual((code, json.loads(out)["version"]), (0, snapshot.VERSION))
+        with Store() as store:
+            self.assertEqual(store.one("SELECT COUNT(*) FROM turns")[0], 1)
+        self.assertEqual(json.loads(self.run_cli("turn", "--transcript", "/nowhere")[1])["drafts"], [])
+
+    def test_status_is_text(self):
+        self.assertIn("backfill", self.run_cli("status")[1])
+        with Store() as store:
+            self.fill(store)
+        self.assertIn("update-changelog (draft", self.run_cli("status")[1])
+
+    def test_the_mod_knows_this_version(self):
+        self.assertEqual(int(re.search(r"SNAPSHOT = (\d+)", (ROOT / "hooks/core.ts").read_text(encoding="utf-8")).group(1)), snapshot.VERSION)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,44 @@
+{
+  "name": "selfautomate",
+  "version": "0.2.0",
+  "description": "Turns requests you keep repeating into commands, predicts when you need one, and runs only the ones you armed.",
+  "author": {
+    "name": "Waclaw Kusnierczyk"
+  },
+  "repository": "https://github.com/wkusnierczyk/claude-selfautomate",
+  "keywords": [
+    "skills",
+    "automation",
+    "prediction",
+    "workflow"
+  ],
+  "userConfig": {
+    "keep_days": {
+      "type": "number",
+      "title": "Days to keep prompts",
+      "description": "Prompts and action names older than this are deleted from the local store. Summaries and statistics stay.",
+      "default": 90,
+      "min": 7,
+      "max": 365
+    },
+    "ignore_repos": {
+      "type": "string",
+      "title": "Folders to ignore",
+      "description": "Comma-separated folders of which nothing is kept, for example ~/work/client, ~/private.",
+      "default": ""
+    },
+    "draft_model": {
+      "type": "string",
+      "title": "Model for drafts",
+      "description": "The model that words a draft when you ask for one: an alias such as haiku or sonnet, or a full model name.",
+      "default": "haiku"
+    },
+    "library_dir": {
+      "type": "string",
+      "title": "Library folder",
+      "description": "Where the commands you accept are kept: a git repository of its own.",
+      "default": "~/.claude/selfautomate-library"
+    }
+  },
+  "types": "./types/index.d.ts"
+}
