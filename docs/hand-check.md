@@ -14,3 +14,11 @@ To try it on a throwaway store and library, set `SELFAUTOMATE_HOME` to an empty 
 - [ ] *Accept for this repository* leaves the file where `git status` shows it, or says that git ignores it.
 - [ ] *Run* on a command with parameters puts it in the prompt box with the cursor at the end.
 - [ ] No turn feels slower than without the plugin.
+
+## 0.3.0
+
+- [ ] A request that a command covers brings up the question. *Run the command* runs it with its arguments, and the typed text is not also sent.
+- [ ] *Send as typed*, Escape, and an answer of your own each send the request as typed.
+- [ ] Other prompts start as fast as without the plugin.
+- [ ] With *Run a matching read-only command without asking* on, a read-only command runs and the toast can be read in time.
+- [ ] The same from a phone or a browser through Remote Control.
