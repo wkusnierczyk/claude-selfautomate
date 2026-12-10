@@ -35,7 +35,7 @@ _CORRECTION = re.compile(
 _CORRECTION_WINDOW = 30 * 60  # seconds between a turn and the next one for it to read as a correction
 
 # Shell words that say nothing about what a run did.
-_NOISE = {"", "cd", "echo", "printf", "export", "set", "true", "false", ":", "sleep", "wait", "pwd", "source", ".",
+_NOISE = {"", risk.VARIABLE, "cd", "echo", "printf", "export", "set", "true", "false", ":", "sleep", "wait", "pwd", "source", ".",
           "test", "[", "[[", "unset", "exit", "return", "local", "trap", "shift", "read", "eval"}
 
 
@@ -156,7 +156,7 @@ class Reader:
                     continue
                 if record.get("type") == "assistant":
                     if turn is not None:
-                        self._add_calls(turn, message.get("content"), seen, calls)
+                        self._add_calls(turn, message.get("content"), seen, calls, record.get("cwd") or turn.cwd)
                     continue
                 if record.get("type") != "user":
                     continue
@@ -215,7 +215,8 @@ class Reader:
             branch=record.get("gitBranch") or "", attachments=attachments, offset=start)
 
     @staticmethod
-    def _add_calls(turn, content, seen, calls):
+    def _add_calls(turn, content, seen, calls, cwd):
+        """`cwd`: where the session stood at this call. An earlier one may have left the work tree for good."""
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict) or block.get("type") != "tool_use" or block.get("id") in seen:
                 continue
@@ -223,7 +224,7 @@ class Reader:
             tool, tool_input = str(block.get("name") or ""), block.get("input")
             tool_input = tool_input if isinstance(tool_input, dict) else {}
             root = _tree_root(turn.cwd, turn.repo)
-            items = trace_of(tool, tool_input, turn.cwd, root)
+            items = trace_of(tool, tool_input, cwd, root)
             calls[block.get("id")] = items
             turn.trace.extend(items)
             path = tool_input.get("file_path") or tool_input.get("notebook_path")

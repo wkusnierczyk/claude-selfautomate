@@ -79,6 +79,26 @@ class CaptureTest(unittest.TestCase):
         t.records[-1]["origin"] = {"kind": "plugin", "name": "another"}
         self.assertEqual(self.turns(t), [])
 
+    def test_a_call_is_judged_where_the_session_stood(self):
+        root = os.path.join(self.dir.name, "r")
+        os.makedirs(os.path.join(root, ".git"))
+        t = Transcript(cwd=root)
+        t.prompt("commit it")
+        t.bash("git commit -m x")
+        t.cwd = self.dir.name
+        t.bash("git commit -m x")
+        self.assertEqual([i["r"] for i in self.turns(t)[0].trace], ["R1", "R2"])
+
+    def test_a_key_on_a_command_line_is_not_in_the_trace(self):
+        t = Transcript()
+        t.prompt("deploy it")
+        for command in ("vercel --token Ab3dEfGh deploy", "kubectl --token abcdef get pods", "docker --password hunter login", "npm --otp abcdef publish",
+                        "fly -t abcdef deploy", "heroku --api-key abcdef run", "sk-" + "ant-api03-" + "a1B2" * 9 + " x", "git push hunter", "gh secret set abcdef"):
+            t.bash(command)
+        for item in self.turns(t)[0].trace:
+            for secret in ("Ab3dEfGh", "abcdef", "hunter", "a1B2"):
+                self.assertNotIn(secret, item["t"])
+
     def test_corrections(self):
         for text, expected in {
             "no, use the other file": True, "that's wrong": True, "I meant the README": True, "undo that": True,

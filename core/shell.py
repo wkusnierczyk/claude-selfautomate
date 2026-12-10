@@ -1,218 +1,282 @@
 """Splits a shell command line into its simple commands, and names each by a template.
 
-Not a shell: just enough to say which programs a command runs, without keeping their arguments. What it
-cannot follow it reports as unparsed (`None`), so that a caller judging risk can refuse rather than guess.
+Not a shell, and strict on purpose: what it returns is used to judge harm, so anything it does not follow with
+certainty, in bash and in zsh alike, makes the whole line unparsed (`None`). A form left out here costs a command its
+low risk class. A form followed wrongly would hide what a line does.
 """
 import re
 from collections import namedtuple
 
-# argv: the words, quotes removed. writes: the targets of its output redirections. nested: it ran inside $(…) or `…`.
-# dynamic: a word or target held an expansion, so its final text is unknown: QUOTED when each is still one word,
-# SPLIT when it may become any number of words.
-QUOTED, SPLIT = 1, 2
-Simple = namedtuple("Simple", "argv writes nested dynamic")
+from core.normalise import mask
 
-_KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!", "{", "time", "coproc"}
-_CLOSERS = {"fi", "done", "}", "esac"}
-_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
-_HEREDOC = re.compile(r"<<-?\s*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([A-Za-z_][\w.-]*))")
+# How far the text of a simple command is known: all of it; a glob, which becomes names of files; an expansion in
+# quotes, which stays one word; an expansion that can become any number of words.
+KNOWN, GLOB, QUOTED, SPLIT = range(4)
+
+# argv: the words, quotes removed. writes: the targets of its output redirections. nested: it ran inside $(…).
+Simple = namedtuple("Simple", "argv writes nested dynamic")
 
 
 class _Unparsed(Exception):
     pass
 
 
-def _closing_paren(text, start):
-    """The index of the `)` that closes the `(` before `start`."""
-    depth, i, quote = 1, start, ""
-    while i < len(text):
-        c = text[i]
-        if quote:
-            if c == "\\" and quote == '"':
-                i += 1
-            elif c == quote:
-                quote = ""
-        elif c in "'\"":
-            quote = c
-        elif c == "\\":
-            i += 1
-        elif c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    raise _Unparsed("unclosed (")
+# Words that open a construct not followed here, at the start of a command.
+_REFUSED = {"case", "esac", "select", "function", "coproc", "always", "[[", "((", "repeat", "foreach", "end", "{", "}", "in",
+            "nocorrect", "noglob", "builtin", "exec", "eval", "."}
+_LOOP_NAME = re.compile(r"^(?:[a-z]|file|name|dir|line|item|branch|issue|num|url|repo|word|key|page|sha|tag|pr|id)$")
+_VARIABLE = re.compile(r"[A-Za-z_]\w*|[?!#@*$0-9-]")
 
 
-def _drop_heredocs(text):
-    """The text without heredoc bodies, and whether any body is expanded by the shell."""
-    out, pending, expands = [], [], False
-    for line in text.split("\n"):
-        if pending:
-            if line.strip() == pending[0][0]:
-                pending.pop(0)
-            elif pending[0][1] and ("$(" in line or "`" in line):
-                expands = True
-            continue
-        if "<<" in line and "<<<" not in line:
-            for m in _HEREDOC.finditer(line):
-                pending.append((m.group(1) or m.group(2) or m.group(3), m.group(3) is not None))
-            line = _HEREDOC.sub(" ", line)
-        out.append(line)
-    if pending:
-        raise _Unparsed("unclosed heredoc")
-    return "\n".join(out), expands
+class _Parser:
+    def __init__(self, text):
+        self.text, self.at, self.found, self.heredocs = text, 0, [], []
 
+    def peek(self, n=1):
+        return self.text[self.at:self.at + n]
 
-def _scan(text, nested, found):
-    argv, writes, word = [], [], None
-    dynamic = 0
-    target = None  # "write", "read" or "dup" while the next word is a redirection's target
+    def list(self, closer, nested, depth=0):
+        """Reads commands up to `closer`, `)` or the end of the text."""
+        if depth > 20:
+            raise _Unparsed("too deep")
+        argv, quoted, writes, dynamic = [], [], [], KNOWN
+        word, is_quoted, target, after_group = None, False, None, False
+        opened = []          # the constructs this list is inside: "if", "loop", "for"
+        waiting = len(self.heredocs)
 
-    def end_word():
-        nonlocal word, target
-        if word is None:
-            return
-        if target == "write":
-            writes.append(word)
-        elif target is None:
-            argv.append(word)
-        word = target = None
+        def end_word():
+            nonlocal word, is_quoted, target
+            if word is None:
+                if target is not None:
+                    raise _Unparsed("a redirection without a target")
+                return
+            if target is not None and re.match(r"/dev/(tcp|udp)\b", word):
+                raise _Unparsed("a connection")  # bash opens one for such a name
+            if target == "write":
+                writes.append(word)
+            elif target is None:
+                if after_group:
+                    raise _Unparsed("words after a group")
+                argv.append(word)
+                quoted.append(is_quoted)
+            word, is_quoted, target = None, False, None
 
-    def end_command():
-        nonlocal argv, writes, dynamic
-        end_word()
-        if argv or writes:
-            found.append(Simple(argv, writes, nested, dynamic))
-        argv, writes, dynamic = [], [], 0
-
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == "\\":
-            if i + 1 < n and text[i + 1] != "\n":
-                word = (word or "") + text[i + 1]
-            i += 2
-            continue
-        if c == "'":
-            end = text.find("'", i + 1)
-            if end < 0:
-                raise _Unparsed("unclosed quote")
-            word = (word or "") + text[i + 1:end]
-            i = end + 1
-            continue
-        if c == '"':
-            word = word or ""
-            i += 1
-            while i < n and text[i] != '"':
-                if text[i] == "\\" and i + 1 < n:
-                    word += text[i + 1]
-                    i += 2
-                elif text.startswith("$(", i) and not text.startswith("$((", i):
-                    end = _closing_paren(text, i + 2)
-                    _scan(text[i + 2:end], True, found)
-                    word, dynamic, i = word + "$()", max(dynamic, QUOTED), end + 1
-                elif text[i] == "`":
-                    end = text.find("`", i + 1)
-                    if end < 0:
-                        raise _Unparsed("unclosed backquote")
-                    _scan(text[i + 1:end], True, found)
-                    word, dynamic, i = word + "$()", max(dynamic, QUOTED), end + 1
-                else:
-                    if text[i] == "$":
-                        dynamic = max(dynamic, QUOTED)
-                    word += text[i]
-                    i += 1
-            if i >= n:
-                raise _Unparsed("unclosed quote")
-            i += 1
-            continue
-        if text.startswith("$((", i):
-            end = text.find("))", i)
-            if end < 0:
-                raise _Unparsed("unclosed arithmetic")
-            word, dynamic, i = (word or "") + "0", SPLIT, end + 2
-            continue
-        if text.startswith(("$(", "<(", ">("), i):
-            end = _closing_paren(text, i + 2)
-            _scan(text[i + 2:end], True, found)
-            word, dynamic, i = (word or "") + "$()", SPLIT, end + 1
-            continue
-        if c == "`":
-            end = text.find("`", i + 1)
-            if end < 0:
-                raise _Unparsed("unclosed backquote")
-            _scan(text[i + 1:end], True, found)
-            word, dynamic, i = (word or "") + "$()", SPLIT, end + 1
-            continue
-        if c == "$":
-            dynamic = SPLIT
-        if c == "#" and word is None:
-            end = text.find("\n", i)
-            i = n if end < 0 else end
-            continue
-        if c in "<>" or (c == "&" and text.startswith("&>", i)):
-            if word is not None and word.isdigit():
-                word = None  # the file descriptor, as in 2>
+        def end_command():
+            nonlocal argv, quoted, writes, dynamic, after_group
             end_word()
-            m = re.compile(r"&>>?|>>|>\||>&|<>|<<<|<&|>|<").match(text, i)
-            op = m.group(0)
-            target = "write" if op in ("&>", "&>>", ">>", ">|", ">", "<>") else "dup" if op == ">&" else "read"
-            i = m.end()
-            if op == ">&":
-                m = re.compile(r"\s*(\d+|-)").match(text, i)
-                if m:
-                    target, i = None, m.end()
-                else:
-                    target = "write"
-            continue
-        if c in ";&|\n()":
-            end_command()
-            i += 1
-            continue
-        if c in " \t\r":
-            end_word()
-            i += 1
-            continue
-        word = (word or "") + c
-        i += 1
-    end_command()
+            rest = self.keywords(argv, quoted, opened)
+            if rest or writes:
+                self.found.append(Simple(rest, writes, nested, dynamic))
+            argv, quoted, writes, dynamic, after_group = [], [], [], KNOWN, False
+
+        while True:
+            c = self.peek()
+            if c == "":
+                if closer:
+                    raise _Unparsed(f"no {closer}")
+                end_command()
+                break
+            if c == "\\":
+                if self.peek(2) != "\\\n":
+                    if len(self.peek(2)) < 2:
+                        raise _Unparsed("a backslash at the end")
+                    word, is_quoted = (word or "") + self.text[self.at + 1], True
+                self.at += 2
+            elif c == "'":
+                end = self.text.find("'", self.at + 1)
+                if end < 0:
+                    raise _Unparsed("no closing quote")
+                word, is_quoted, self.at = (word or "") + self.text[self.at + 1:end], True, end + 1
+            elif c == '"':
+                text, known = self.double_quoted(depth)
+                word, is_quoted, dynamic = (word or "") + text, True, max(dynamic, known)
+            elif c == "$":
+                text, known = self.dollar(depth, False)
+                word, dynamic = (word or "") + text, max(dynamic, known)
+            elif c == "#" and word is None:
+                end = self.text.find("\n", self.at)
+                self.at = len(self.text) if end < 0 else end
+            elif c in "<>" or self.peek(2) == "&>":
+                if word is not None and word.isdigit() and not is_quoted:
+                    word = None  # the file descriptor, as in 2>
+                end_word()
+                target = self.redirection()
+            elif c == "\n":
+                end_command()
+                self.at += 1
+                self.read_heredocs()
+            elif c in ";&|":
+                if self.peek(2) in (";;", ";&", ";|", "&|", "&!"):
+                    raise _Unparsed(self.peek(2))
+                end_command()
+                self.at += 2 if self.peek(2) in ("&&", "||", "|&") else 1
+            elif c == "(":
+                if word is not None or argv or writes or target or after_group or self.peek(2) == "((":
+                    raise _Unparsed("a parenthesis inside a command")
+                self.at += 1
+                self.list(")", nested, depth + 1)
+                after_group = True
+            elif c == ")":
+                if closer != ")":
+                    raise _Unparsed("a stray )")
+                end_command()
+                self.at += 1
+                break
+            elif c in "{}":
+                if self.peek(2) != "{}":
+                    raise _Unparsed("a brace")  # a group, or an expansion into other words
+                word, self.at = (word or "") + "{}", self.at + 2
+            elif c in " \t":
+                if word is not None:
+                    end_word()
+                self.at += 1
+            elif c == "=" and word is None and not re.match(r"={1,2}(\s|$)", self.text[self.at:self.at + 3]):
+                raise _Unparsed("=command")  # zsh puts the program's path there
+            elif c == "`" or ord(c) < 32 or ord(c) == 127:
+                raise _Unparsed("a backquote or a control character")
+            else:
+                if c in "*?[" and not (c == "[" and word is None and self.text[self.at + 1:self.at + 2] in (" ", "")):
+                    dynamic = max(dynamic, GLOB)
+                word, self.at = (word or "") + c, self.at + 1
+        if opened:
+            raise _Unparsed(f"{opened[-1]} without its end")
+        if len(self.heredocs) != waiting:
+            raise _Unparsed("a heredoc without its text")
+
+    def keywords(self, argv, quoted, opened):
+        """The words of a command without the shell's own around it."""
+        argv, quoted = list(argv), list(quoted)
+        while argv and not quoted[0]:
+            first = argv[0]
+            if first in _REFUSED:
+                raise _Unparsed(first)
+            if first in ("if", "while", "until"):
+                opened.append("if" if first == "if" else "loop")
+            elif first in ("then", "elif", "else"):
+                if opened[-1:] != ["if"]:
+                    raise _Unparsed(first)
+            elif first == "do":
+                if opened[-1:] not in (["loop"], ["for"]):
+                    raise _Unparsed(first)
+            elif first in ("fi", "done"):
+                if opened[-1:] not in ((["if"],) if first == "fi" else (["loop"], ["for"])) or len(argv) > 1:
+                    raise _Unparsed(first)
+                opened.pop()
+                return []
+            elif first == "for":
+                if len(argv) < 2 or not _LOOP_NAME.match(argv[1]) or (len(argv) > 2 and argv[2] != "in"):
+                    raise _Unparsed(first)
+                opened.append("for")
+                return []
+            elif first not in ("!", "time"):
+                break
+            argv.pop(0)
+            quoted.pop(0)
+        return argv
+
+    def redirection(self):
+        """Reads an operator. Returns what its word is: "write", "read", or None when it has none."""
+        m = re.compile(r"&>>|&>|<<<|<<-|<<|<>|<&|<|>>|>\||>&|>").match(self.text, self.at)
+        op, self.at = m.group(0), m.end()
+        if self.peek() in ("(", "!", "|", "&", "<", ">"):
+            raise _Unparsed(op + self.peek())  # <(…), >!, and what else a shell reads into it
+        if op in ("<<", "<<-"):
+            m = re.compile(r"[ \t]*(?:'([\w.-]+)'|\"([\w.-]+)\"|([\w.-]+))(?=[\s;|&)<>]|$)").match(self.text, self.at)
+            if not m:
+                raise _Unparsed("a heredoc's end word")
+            self.heredocs.append((m.group(1) or m.group(2) or m.group(3), op == "<<-", m.group(3) is not None))
+            self.at = m.end()
+            return None
+        if op in (">&", "<&"):
+            m = re.compile(r"(\d+|-)(?=[\s;|&)<>]|$)").match(self.text, self.at)
+            if m:
+                self.at = m.end()
+                return None
+            if op == "<&":
+                raise _Unparsed(op)
+            return "write"
+        return "read" if op in ("<", "<<<") else "write"
+
+    def read_heredocs(self):
+        pending, self.heredocs = self.heredocs, []
+        for word, tabs, expands in pending:
+            while True:
+                if self.at >= len(self.text):
+                    raise _Unparsed("a heredoc without its end")
+                end = self.text.find("\n", self.at)
+                end = len(self.text) if end < 0 else end
+                line = self.text[self.at:end]
+                if (line.lstrip("\t") if tabs else line) == word:
+                    self.at = end  # the newline stays, to end the command the shell ends there
+                    break
+                if expands and re.search(r"\$[({\[]|`", line):
+                    raise _Unparsed("a heredoc that runs something")
+                self.at = end + 1
+
+    def double_quoted(self, depth):
+        out, known = "", KNOWN
+        self.at += 1
+        while True:
+            c = self.peek()
+            if c == "":
+                raise _Unparsed("no closing quote")
+            if c == '"':
+                self.at += 1
+                return out, known
+            if c == "\\":
+                out, self.at = out + self.text[self.at + 1:self.at + 2], self.at + 2
+            elif c == "$":
+                text, how = self.dollar(depth, True)
+                out, known = out + text, max(known, how)
+            elif c == "`":
+                raise _Unparsed("a backquote")
+            else:
+                out, self.at = out + c, self.at + 1
+
+    def dollar(self, depth, in_quotes):
+        """Reads an expansion. Its text stays as it was written, `$()` for a command's output."""
+        known = QUOTED if in_quotes else SPLIT
+        after = self.text[self.at + 1:self.at + 2]
+        if after == "(":
+            if self.peek(3) == "$((":
+                raise _Unparsed("arithmetic")
+            self.at += 2
+            self.list(")", True, depth + 1)
+            return "$()", known
+        if after == "{":
+            m = re.compile(r"\$\{([A-Za-z_]\w*)\}").match(self.text, self.at)
+            if not m:
+                raise _Unparsed("an expansion with something in it")
+            self.at = m.end()
+            return f"${m.group(1)}", known
+        m = _VARIABLE.match(self.text, self.at + 1)
+        if m:
+            self.at = m.end()
+            if self.peek() == "[":
+                raise _Unparsed("a subscript")
+            return "$" + m.group(0), known
+        if after and after not in " \t\n/.,;:)\"" or after == '"' and not in_quotes:
+            raise _Unparsed("$" + after)
+        self.at += 1
+        return "$", KNOWN
 
 
 def parse(command):
-    """The simple commands of a command line, in order; None when it cannot be followed."""
-    found = []
+    """The simple commands of a command line, in order; None when it cannot be followed with certainty."""
+    parser = _Parser(command)
     try:
-        text, expands = _drop_heredocs(command)
-        if expands:
-            return None
-        _scan(text, False, found)
+        parser.list("", False)
     except (_Unparsed, RecursionError):
         return None
-    out = []
-    for simple in found:
-        argv = list(simple.argv)
-        while argv and argv[0] in _KEYWORDS:
-            argv.pop(0)
-        if argv and argv[0] in ("for", "case", "select", "function"):
-            if argv[0] == "function":
-                return None
-            argv = []
-        if argv and argv[0] in _CLOSERS:
-            argv = []
-        if argv or simple.writes:
-            out.append(simple._replace(argv=argv))
-    return out
+    return parser.found
 
 
-# Programs that run another one: what to skip to reach it. Values are the options that take an argument.
-_WRAPPERS = {
-    "sudo": {"-u", "-g"}, "env": {"-u", "-C", "-S"}, "nohup": set(), "nice": {"-n"}, "command": set(),
-    "exec": set(), "timeout": {"-s", "-k"}, "gtimeout": {"-s", "-k"}, "stdbuf": {"-o", "-e", "-i"},
-    "caffeinate": {"-t", "-w"}, "npx": {"-p", "--package"}, "bunx": set(), "uvx": {"--from", "--with"},
-}
+_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=")
+
+# Programs that run another one, for the name of what ran. `risk` has its own, shorter list of those it trusts.
+# Each with its options that take an argument.
+_WRAPPERS = {"sudo": {"-u", "-g"}, "env": {"-u"}, "nohup": set(), "nice": {"-n"}, "command": set(), "timeout": {"-s", "-k"}, "gtimeout": {"-s", "-k"},
+             "npx": {"-p", "--package"}, "bunx": set(), "uvx": {"--from", "--with"}}
 _RUNNERS = {"uv": "run", "poetry": "run", "pipenv": "run", "pdm": "run", "hatch": "run", "bundle": "exec"}
 
 # Programs whose first word names what they do, and their options that take an argument before it.
@@ -227,49 +291,47 @@ _VERBS = {
 }
 _TWO_VERBS = {"gh", "aws", "gcloud"}
 _THEN_NAME = {("npm", "run"), ("pnpm", "run"), ("yarn", "run"), ("bun", "run"), ("docker", "compose")}
+_VERB = re.compile(r"^[a-z][a-z:_-]{0,30}\d?$")  # a word of a program's own, not a name, a number or a key
 
 
-def unwrap(argv):
-    """The argv of the program that really runs: without assignments and wrappers such as `uv run`."""
+def name_of(program):
+    return program.rsplit("/", 1)[-1]
+
+
+def _ran(argv):
+    """The argv of the program that really ran, as far as its name goes."""
     argv = list(argv)
     while argv:
+        name = name_of(argv[0])
         if _ASSIGNMENT.match(argv[0]):
             argv.pop(0)
-            continue
-        name = argv[0].rsplit("/", 1)[-1]
-        if name in _WRAPPERS:
-            takes = _WRAPPERS[name]
+        elif name in _WRAPPERS and len(argv) > 1:
             rest = argv[1:]
-            while rest and (rest[0].startswith("-") or _ASSIGNMENT.match(rest[0])):
-                rest = rest[2:] if rest[0] in takes else rest[1:]
-            if name in ("timeout", "gtimeout") and rest:
-                rest = rest[1:]
-            if not rest:
-                return argv
+            while rest and (rest[0] in _WRAPPERS[name] or _ASSIGNMENT.match(rest[0]) or re.match(r"^\d+[smhd]?$", rest[0])):
+                rest = rest[2:] if rest[0] in _WRAPPERS[name] else rest[1:]
+            if not rest or rest[0].startswith("-"):
+                return argv[:1]
             argv = rest
-            continue
-        if name in _RUNNERS and len(argv) > 2 and argv[1] == _RUNNERS[name]:
-            rest = argv[2:]
-            while rest and rest[0].startswith("-"):
-                rest = rest[2:] if rest[0] in ("--with", "--extra", "--group", "-p", "--python") else rest[1:]
-            if not rest:
-                return argv
-            argv = rest
-            continue
-        if re.match(r"^python[\d.]*$", name) and len(argv) > 2 and argv[1] == "-m":
+        elif name in _RUNNERS and len(argv) > 2 and argv[1] == _RUNNERS[name] and not argv[2].startswith("-"):
             argv = argv[2:]
-            continue
-        return argv
+        elif re.match(r"^python[\d.]*$", name) and len(argv) > 2 and argv[1] == "-m":
+            argv = argv[2:]
+        else:
+            return argv
     return argv
 
 
 def template(argv):
-    """A short name for what a simple command does: `uv run pytest -k foo` is `pytest`; '' for none."""
-    argv = unwrap(argv)
+    """A short name for what a simple command does: `uv run pytest -k foo` is `pytest`; '' for none.
+
+    It is kept and shown, so it holds only words a program itself defines. After an option whose argument is not known
+    the next word could be anything, a key included, and the name ends there.
+    """
+    argv = _ran(argv)
     if not argv:
         return ""
-    name = argv[0].rsplit("/", 1)[-1]
-    if not re.match(r"^[\w.+@:-]+$", name) or "$()" in name:
+    name = name_of(argv[0])
+    if not re.match(r"^[\w.+@:\[-]{1,40}$", name) or mask(name) != name:
         return "?"
     if re.match(r"^python[\d.]*$", name):
         name = "python"
@@ -278,11 +340,11 @@ def template(argv):
     takes, words, rest = _VERBS[name], [name], argv[1:]
     want = 2 if name in _TWO_VERBS else 1
     while rest and len(words) <= want:
-        if rest[0].startswith("-"):
-            rest = rest[2:] if rest[0] in takes else rest[1:]
+        if rest[0] in takes and len(rest) > 1:
+            rest = rest[2:]
             continue
-        if not re.match(r"^[\w.:-]+$", rest[0]):
-            break  # a path or an expansion: an argument, not a verb
+        if not _VERB.match(rest[0]):
+            break
         words.append(rest[0])
         rest = rest[1:]
         if tuple(words) in _THEN_NAME:
