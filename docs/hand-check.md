@@ -55,3 +55,9 @@ Driven once through a pseudo-terminal on 2026-12-10, with Claude Code 2.1.332: t
 - [ ] The pairs under *One intent?* are worth looking at, and merging two does what you expect.
 - [ ] *Copy for CLAUDE.md* puts the rule on the clipboard, also from the desktop app.
 - [ ] After some weeks, the commands marked for retiring are the right ones.
+
+## 0.7.1
+
+- [ ] With `store.sqlite3` replaced by a text file, the panel and the status line say that the plugin is not working, and why.
+- [ ] *Try it out* leaves your stash, branches and tags as they were, and comes back within eight minutes whatever happens.
+- [ ] After changing *Library folder* with commands in the library, a note says where the library stays, and retiring still works.

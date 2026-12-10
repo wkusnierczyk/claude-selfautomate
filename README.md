@@ -15,6 +15,7 @@ Detecting repeats and drafting skills from them already exists in several tools.
 | 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | built |
 | 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | built |
 | 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | built |
+| 0.7.1 | | Fixes from a review of the whole code base; the first release to use | built |
 
 ## Is it worth it for you?
 
