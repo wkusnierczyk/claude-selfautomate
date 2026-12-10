@@ -9,7 +9,7 @@ NONE, SUGGEST, PREFILL, COUNTDOWN, IMMEDIATE = "none", "suggest", "prefill", "co
 ACTIONS = {L1: SUGGEST, L2: PREFILL, L3: COUNTDOWN, L4: IMMEDIATE}
 
 CAP = {"R0": L4, "R1": L3, "R2": L2}   # the highest level each risk class allows
-HIGHEST = L2                           # the highest level this release knows how to carry out
+HIGHEST = L4                           # the highest level this release knows how to carry out
 
 
 @dataclass(frozen=True)

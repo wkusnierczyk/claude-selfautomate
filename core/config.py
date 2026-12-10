@@ -13,9 +13,10 @@ DEFAULTS = {
     "tie_breaker": False,
     "min_predictions": 10,
     "min_precision": 0.9,
+    "countdown_seconds": 8,
 }
 # The bounds the manifest states, held here too: a setting can come from a file nobody looked at.
-LIMITS = {"keep_days": (7, 365), "show_at": (0.2, 0.99), "min_predictions": (5, 200), "min_precision": (0.7, 1.0)}
+LIMITS = {"keep_days": (7, 365), "show_at": (0.2, 0.99), "min_predictions": (5, 200), "min_precision": (0.7, 1.0), "countdown_seconds": (3, 60)}
 
 
 def load(environ=None):

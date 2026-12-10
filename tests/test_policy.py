@@ -17,14 +17,14 @@ class PolicyTest(unittest.TestCase):
     def test_no_combination_goes_above_what_is_allowed(self):
         for p, layer, level, risk, idle, action in self.all():
             with self.subTest(p=p, layer=layer, level=level, risk=risk, idle=idle):
-                most = min(level, {"R0": 4, "R1": 3, "R2": 2}[risk], policy.HIGHEST)
+                most = min(level, 2)  # none of these commands is armed
                 if p < 0.5:
                     most = 0
                 if layer != 1 or not idle:
                     most = min(most, 1)
                 self.assertEqual(RANK[action], most)
 
-    def test_this_release_never_runs_anything(self):
+    def test_without_an_opt_in_nothing_runs(self):
         self.assertLessEqual({action for *_, action in self.all()}, {NONE, SUGGEST, PREFILL})
 
     def test_what_is_missing_or_odd_counts_against(self):
