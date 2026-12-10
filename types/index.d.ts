@@ -28,11 +28,16 @@ export type Command = Row & {
   cues: string[]
   level: number
   cap: number
-  /** The highest level this version can be set to, at most `cap`. */
-  settable: number
+  /** The highest level this version can carry out for it, at most `cap`. */
+  highest: number
+  /** Predictions that came out in this repository, and how many were right. */
+  record: [number, number]
+  /** What it still lacks to run by itself here, as sentences; empty when the person may arm it. */
+  lacks: string[]
   /** Seconds since the epoch until which it is not offered; 0 when it is. */
   snoozed_until: number
-  opted_in: boolean
+  /** Whether it may run by itself in this repository. */
+  armed: boolean
 }
 
 export type Prediction = {
@@ -54,6 +59,8 @@ export type Snapshot = {
   retired: Command[]
   armed: number
   registered: boolean
+  /** What the person should hear of, once. */
+  notices: string[]
   /** A question to put to the model about the last turn, whose answer goes back to the core. */
   tie: { prediction: number; prompt: string } | null
 }

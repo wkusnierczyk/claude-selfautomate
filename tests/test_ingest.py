@@ -127,6 +127,13 @@ class ConfigTest(unittest.TestCase):
         manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual({k: f["default"] for k, f in manifest["userConfig"].items()}, config.DEFAULTS)
 
+    def test_the_bounds_are_the_manifests_and_are_held(self):
+        fields = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["userConfig"]
+        self.assertEqual({k: (f["min"], f["max"]) for k, f in fields.items() if f["type"] == "number"}, config.LIMITS)
+        for value in (0, 1, 4, 1000, "-inf", "nan"):
+            self.assertEqual(config.load({"SELFAUTOMATE_CONFIG": json.dumps({"min_predictions": value})})["min_predictions"], 10, value)
+        self.assertEqual(config.load({"SELFAUTOMATE_CONFIG": '{"min_precision": 0.1}'})["min_precision"], 0.9)
+
     def test_where_values_come_from(self):
         env = {"CLAUDE_PLUGIN_OPTION_KEEP_DAYS": "30", "SELFAUTOMATE_CONFIG": '{"ignore_repos": "~/x", "unknown": 1}'}
         self.assertEqual(config.load(env), {**config.DEFAULTS, "keep_days": 30, "ignore_repos": "~/x"})

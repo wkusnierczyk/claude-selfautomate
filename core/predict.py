@@ -270,6 +270,7 @@ def after_turn(store, session, shown_as="shadow"):
     found = events(store, commands)
     with store.write():
         resolve(store, commands, found)
+    library.review_risk(store, found)
     model, last = fit([c["id"] for c in commands], found)  # the slow part, with the store free for other sessions
     if session not in last:
         return None
@@ -290,10 +291,13 @@ def after_turn(store, session, shown_as="shadow"):
             "others": [(c, round(q, 3)) for c, q, _ in ranked[1:4]]}
 
 
-def track_record(store, command_id, repo, show_at):
-    """(predictions that were likely enough to show, how many came true) of a command in one repository."""
+def track_record(store, command_id, repo, show_at, since=0.0):
+    """(predictions that were likely enough to show, how many came true) of a command in one repository.
+
+    `since`: an edit or a demotion starts the record over.
+    """
     row = store.one("SELECT COUNT(*) AS n, COALESCE(SUM(outcome IN (?,?)),0) AS k FROM predictions "
-                    "WHERE cmd_id=? AND repo=? AND layer=1 AND outcome<>'' AND p>=?", *RIGHT, command_id, repo, show_at)
+                    "WHERE cmd_id=? AND repo=? AND layer=1 AND outcome<>'' AND p>=? AND ts>=?", *RIGHT, command_id, repo, show_at, since)
     return row["n"], row["k"]
 
 

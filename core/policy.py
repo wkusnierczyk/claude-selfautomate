@@ -13,6 +13,40 @@ HIGHEST = L2                           # the highest level this release knows ho
 
 
 @dataclass(frozen=True)
+class Rules:
+    """What auto mode asks of a command. The opt-in is not among them: it is no setting."""
+    show_at: float
+    min_predictions: int
+    min_precision: float
+
+    @classmethod
+    def of(cls, config):
+        return cls(config["show_at"], config["min_predictions"], config["min_precision"])
+
+
+def unearned(command, rules):
+    """What a command still lacks for auto mode, as sentences for the person; empty when it lacks nothing.
+
+    `command`: {"risk", "record": (predictions, right), …}.
+    """
+    out = []
+    if cap(command.get("risk")) < L3:
+        by = f", because of {command['risk_by']}" if command.get("risk_by") else ""
+        return [f"it is {command.get('risk')}{by}, and that class never runs by itself"]
+    n, right = command.get("record") or (0, 0)
+    if n < rules.min_predictions:
+        out.append(f"{rules.min_predictions - n} more predictions in this repository ({n} of {rules.min_predictions} so far)")
+    if n and not right >= rules.min_precision * n:
+        out.append(f"a precision of {rules.min_precision:g} ({right} of {n} right so far)")
+    return out
+
+
+def is_armed(command, rules):
+    """Whether the person has let this command run by itself, and it has earned that and still has it."""
+    return command.get("opted_in") in (1, True) and command.get("level") in (L3, L4) and not unearned(command, rules)
+
+
+@dataclass(frozen=True)
 class State:
     """The session as it is when the decision is made. Each default is the one that forbids."""
     idle: bool = False                  # the turn has ended and the prompt box is empty
@@ -23,16 +57,18 @@ def cap(risk):
     return CAP.get(risk, L0) if isinstance(risk, str) else L0
 
 
-def decide(prediction, command, state, show_at):
+def decide(prediction, command, state, rules):
     """One of the actions, for a prediction {"p", "layer"} of a command {"level", "risk", …}."""
     if not prediction or not command:
         return NONE
     p, level = prediction.get("p"), command.get("level")
-    if type(p) not in (int, float) or not show_at <= p <= 1:  # `not a <= b` also turns away a NaN
+    if type(p) not in (int, float) or not rules.show_at <= p <= 1:  # `not a <= b` also turns away a NaN
         return NONE
     if type(level) is not int or not L0 <= level <= L4:
         return NONE
     level = min(level, cap(command.get("risk")), HIGHEST)
+    if level >= L3 and not is_armed(command, rules):
+        level = L2
     if type(prediction.get("layer")) is not int or prediction["layer"] != 1:
         level = min(level, L1)  # a model's opinion can be steered by what it has read: it may suggest, no more
     if not state.idle:

@@ -44,31 +44,31 @@ class SnapshotTest(unittest.TestCase):
         with Store() as store:
             first = self.fill(store)
             self.fill(store, "readme", runs=5)
-            s = snapshot.snapshot(store)
+            s = snapshot.snapshot(store, self.config)
             self.assertEqual([d["name"] for d in s["drafts"]], ["update-readme", "update-changelog"])
             d = s["drafts"][1]
             self.assertEqual((d["cluster"], d["params"], d["risk"], d["risk_by"], d["files"], d["why"]["runs"]), (first, ["version"], "R1", "Edit", ["*.md"], 3))
             library.accept(store, first, config=self.config)
-            s = snapshot.snapshot(store)
+            s = snapshot.snapshot(store, self.config)
             self.assertEqual([d["name"] for d in s["drafts"]], ["update-readme"])
             c = s["library"][0]
-            self.assertEqual((c["name"], c["level"], c["cap"], c["opted_in"], c["params"]), ("update-changelog", 1, 3, False, ["version"]))
+            self.assertEqual((c["name"], c["level"], c["cap"], c["armed"], c["params"], c["record"]), ("update-changelog", 1, 3, False, ["version"], [0, 0]))
             self.assertEqual(snapshot.status_line(s), "sa: 1 draft · 0 armed")
 
     def test_a_stored_level_above_the_cap_is_never_shown(self):
         with Store() as store:
             library.accept(store, self.fill(store, risk="R2"), config=self.config)
             store.run("UPDATE commands SET level=4, opted_in=1")
-            s = snapshot.snapshot(store)
+            s = snapshot.snapshot(store, self.config)
             self.assertEqual((s["library"][0]["level"], s["armed"]), (2, 0))
             store.run("UPDATE commands SET risk='R9'")
-            self.assertEqual(snapshot.snapshot(store)["library"][0]["level"], 0)
+            self.assertEqual(snapshot.snapshot(store, self.config)["library"][0]["level"], 0)
 
     def test_a_kept_draft_is_shown_rather_than_a_new_one(self):
         with Store() as store:
             cluster = self.fill(store)
             draft.make(store, cluster, self.config, ask=lambda *_: {"title": "T", "description": "D", "steps": ["s"], "notes": []})
-            d = snapshot.snapshot(store)["drafts"][0]
+            d = snapshot.snapshot(store, self.config)["drafts"][0]
             self.assertEqual((d["title"], d["source"]), ("T", "model"))
 
     def test_after_a_turn(self):

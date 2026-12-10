@@ -1,7 +1,7 @@
 import type { EngineInterface, PluginOptions } from 'claude-code'
 
 import type { Command, Draft } from '../types'
-import { act, busy, core, fold, refresh, view } from './core'
+import { act, busy, core, fold, refresh, repository, view } from './core'
 
 export const PANE = 'selfautomate'
 
@@ -60,8 +60,7 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
                   key={`project:${key}`}
                   label="Accept for this repository"
                   onPress={async () => {
-                    const repo = (await $.session.repo())?.root ?? ''
-                    await act($, options, ['accept', id, '--scope', 'project', '--repo', repo], accepted)
+                    await act($, options, ['accept', id, '--scope', 'project', '--repo', await repository($)], accepted)
                   }}
                 />
                 <Button
@@ -104,6 +103,8 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
           <Box flexDirection="column" paddingLeft={2}>
             {details(c)}
             {field('Auto mode', `${LEVELS[c.level]}; at most ${LEVELS[c.cap]} for ${c.risk}`)}
+            {field('Track record here', c.record[0] === 0 ? 'none yet' : `${c.record[1]} of ${c.record[0]} predictions right`)}
+            {c.cap > 2 && c.lacks.length > 0 && field('To run by itself it lacks', c.lacks.join('; '))}
             {c.snoozed_until > now && field('Snoozed', `until ${day(c.snoozed_until)}`)}
             {field('File', c.path)}
             {!isBusy && (
@@ -130,14 +131,18 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
             {!isBusy && (
               <Box columnGap={1} flexWrap="wrap">
                 <Text dimColor>When predicted:</Text>
-                {LEVELS.slice(0, c.settable + 1).map((name, level) => (
-                  <Button
-                    key={`level${level}:${key}`}
-                    label={name}
-                    variant={level === c.level ? 'primary' : 'secondary'}
-                    onPress={() => act($, options, ['level', id, String(level)], () => `${c.name}: ${name}.`)}
-                  />
-                ))}
+                {LEVELS.slice(0, c.highest + 1).map((name, level) =>
+                  level > 2 && c.lacks.length > 0 ? null : (
+                    <Button
+                      key={`level${level}:${key}`}
+                      label={name}
+                      variant={level === c.level ? 'primary' : 'secondary'}
+                      onPress={() =>
+                        level > 2 ? arm($, options, c, level) : act($, options, ['level', id, String(level)], () => `${c.name}: ${name}.`)
+                      }
+                    />
+                  ),
+                )}
               </Box>
             )}
           </Box>
@@ -244,6 +249,28 @@ export async function backfill($: EngineInterface, options: PluginOptions): Prom
   await refresh($, options)
 
   return said
+}
+
+const YES = 'Yes, let it run by itself'
+
+/** The opt-in to auto mode: a question of its own for each command, and only a clear yes counts. */
+async function arm($: EngineInterface, options: PluginOptions, c: Command, level: number): Promise<void> {
+  const how = level === 3 ? 'after a countdown that any key cancels' : 'at once, with a note of what ran'
+  let answer = ''
+
+  try {
+    answer = await $.ui.ask(`When ${c.name} is predicted, run it without you, ${how}?`, {
+      header: 'Auto mode',
+      options: ['No', YES],
+    })
+  } catch {
+    // Dismissed: no.
+  }
+
+  if (answer === YES) {
+    const repo = await repository($)
+    await act($, options, ['arm', String(c.id), String(level), '--repo', repo], () => `${c.name} may now run by itself, ${how}.`)
+  }
 }
 
 function removed(c: Command): string {

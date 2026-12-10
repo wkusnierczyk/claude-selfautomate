@@ -47,7 +47,7 @@ def answer(store, config, prediction, text):
     command = library.get(store, int(m.group(1)))
     # What the two had together: were the model always right, that is how often one of them would come next.
     found = {"id": prediction, "command": command["id"], "p": tie["p"], "layer": 2, "reason": "the model's choice of two"}
-    action = policy.decide(found, {**command, "level": library.level_now(command)}, policy.State(idle=True), config["show_at"])
+    action = policy.decide(found, {**command, "level": library.level_now(command)}, policy.State(idle=True), policy.Rules.of(config))
     if action == policy.NONE or command["status"] != library.ACTIVE:
         return None
     store.run("UPDATE predictions SET cmd_id=?, p=?, layer=2, shown_as=?, reason=? WHERE id=? AND outcome=''",

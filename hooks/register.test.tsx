@@ -8,9 +8,9 @@ const ROW = {
 const DRAFT = { ...ROW, cluster: 7, source: 'template', text: '---\ndescription: "x"\n---\n' }
 const COMMAND = {
   ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
-  invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, settable: 2, snoozed_until: 0, opted_in: false, cues: ['list', 'pull'],
+  invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, highest: 2, snoozed_until: 0, armed: false, record: [4, 3], lacks: ['6 more predictions'], cues: ['list', 'pull'],
 }
-const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true, tie: null }
+const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true, tie: null, notices: [] }
 const FULL = { ...EMPTY, drafts: [DRAFT], library: [COMMAND], retired: [{ ...COMMAND, id: 4, name: 'old-one' }] }
 
 const PANE = {
@@ -71,7 +71,7 @@ test('a turn is captured, and the status line says what is there', async ($, on)
   const asked = engine(on)
   await start($)
   await turn($, asked)
-  expect(asked.core).toContainEqual(['turn', '--transcript', '/t/s.jsonl'])
+  expect(asked.core).toContainEqual(['turn', '--transcript', '/t/s.jsonl', '--repo', '/work/app'])
   expect(asked.status.at(-1)).toBe('sa: 1 draft · 0 armed')
 })
 
@@ -122,7 +122,7 @@ test('each action of a draft asks the core for one thing', async ($, on) => {
   ] as const) {
     asked.core.length = 0
     await $.ui.press({ plugin: 'selfautomate', key: `${key}:draft:7` })
-    expect(asked.core).toEqual([args, ['snapshot']])
+    expect(asked.core).toEqual([args, ['snapshot', '--repo', '/work/app']])
   }
   await $.ui.press({ plugin: 'selfautomate', key: 'accept:draft:7' })
   expect(await texts(ui)).toContain('update-changelog is in your library. Run /reload-plugins to load it.')
@@ -459,7 +459,7 @@ test('each action of a command asks the core for one thing', async ($, on) => {
   ] as const) {
     asked.core.length = 0
     await $.ui.press({ plugin: 'selfautomate', key })
-    expect(asked.core).toEqual([args, ['snapshot']])
+    expect(asked.core).toEqual([args, ['snapshot', '--repo', '/work/app']])
   }
   expect(await ui.find({ key: 'level3:command:3' })).toBeUndefined()
   await $.ui.press({ plugin: 'selfautomate', key: 'edit:command:3' })
@@ -485,7 +485,7 @@ test('a tie goes to the model, and its answer to the core', async ($, on) => {
   const asked = engine(on, { snapshot: TIE, tie: SETTLED, fork: { isAnswered: true, text: '3', usage } })
   await turn($, asked)
   expect(asked.forks).toEqual(['Which?'])
-  expect(asked.core.at(-1)).toEqual(['tie', '11'])
+  expect(asked.core.at(-1)).toEqual(['tie', '11', '--repo', '/work/app'])
   expect(asked.stdin.at(-1)).toBe('3')
   expect(await band($, on)).toContain("the model's choice of two")
 })
@@ -508,4 +508,42 @@ test("the model's choice never fills the prompt box, whatever the core says", as
   await turn($, asked)
   expect(asked.filled).toEqual([])
   expect(asked.ran).toEqual([])
+})
+
+const EARNED = { ...EMPTY, library: [{ ...COMMAND, highest: 4, record: [12, 12], lacks: [] }] }
+
+test('arming asks its own question, and only a clear yes arms', async ($, on) => {
+  const answers = { snapshot: EARNED, choose: undefined as string | undefined }
+  const asked = engine(on, answers)
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
+  expect(await texts(ui)).toContain('12 of 12 predictions right')
+  for (const choose of [undefined, 'No', 'yes', 'Yes, but ask me', '']) {
+    answers.choose = choose
+    await $.ui.press({ plugin: 'selfautomate', key: 'level3:command:3' })
+  }
+  expect(asked.asks.length).toBe(5)
+  expect(asked.core.filter(args => args[0] === 'arm' || args[0] === 'level')).toEqual([])
+  answers.choose = 'Yes, let it run by itself'
+  await $.ui.press({ plugin: 'selfautomate', key: 'level4:command:3' })
+  expect(asked.core.filter(args => args[0] === 'arm')).toEqual([['arm', '3', '4', '--repo', '/work/app']])
+  await ui.unmount()
+})
+
+test('a command that has not earned it says what it lacks, and offers no button', async ($, on) => {
+  engine(on, { snapshot: { ...EMPTY, library: [{ ...COMMAND, highest: 4 }] } })
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
+  expect(await texts(ui)).toContain('To run by itself it lacks: 6 more predictions')
+  expect(await ui.find({ key: 'level2:command:3' })).toBeDefined()
+  expect(await ui.find({ key: 'level3:command:3' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a notice is shown as a toast', async ($, on) => {
+  const asked = engine(on, { snapshot: { ...EMPTY, notices: ['x is now R2.'] } })
+  await turn($, asked)
+  expect(asked.toasts).toEqual(['x is now R2.'])
 })

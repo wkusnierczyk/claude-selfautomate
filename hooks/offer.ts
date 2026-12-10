@@ -1,6 +1,6 @@
 import type { EngineInterface, PluginOptions, PromptSubmitInput } from 'claude-code'
 
-import { core, soon, view } from './core'
+import { core, repository, soon, view } from './core'
 
 const RUN = 'Run the command'
 const SEND = 'Send as typed'
@@ -34,7 +34,7 @@ export async function find($: EngineInterface, options: PluginOptions, text: str
     return null
   }
 
-  const repo = (await $.session.repo())?.root ?? ''
+  const repo = await repository($)
   const { out } = await core($, options, ['match'], PATIENCE_MS, JSON.stringify({ prompt: text, repo }))
 
   try {
