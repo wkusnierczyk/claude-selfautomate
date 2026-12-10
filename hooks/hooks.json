@@ -1,0 +1,24 @@
+{
+  "modules": [
+    "./register.tsx"
+  ],
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "-I",
+              "${CLAUDE_PLUGIN_ROOT}/core/cli.py",
+              "capture",
+              "--hook"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,282 @@
+"""The library: accepted commands, as skills in a plugin of their own, or in a repository's `.claude/skills`.
+
+The library is a git repository registered as a local marketplace, so it shares nothing with this plugin's code or
+its updates. Each change to it is one commit. What a command came from is kept in the store, not in its SKILL.md.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from core import draft as drafts
+from core.config import load as load_config
+
+PLUGIN = "selfautomate-library"
+USER, PROJECT = "user", "project"
+ACTIVE, REMOVED = "active", "removed"
+L1, L2 = 1, 2
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+# A project skill has no prefix, so it must not take the name of something people type.
+_TAKEN = set("""add-dir agents bug clear compact config context cost doctor exit export fast help hooks ide init install-github-app
+login logout loop mcp memory model output-style permissions plan plugin pr-comments quit release-notes reload-plugins remote-control
+rename resume review rewind sandbox schedule security-review selfautomate simplify skills stats status statusline tasks terminal-setup
+theme todos upgrade usage vim""".split())
+
+_README = """# Your selfautomate library
+
+The commands you accepted, one folder each under `skills/`. Yours to edit: selfautomate commits what it changes, and
+picks up what you change. `git log` has the history, and `git revert` takes a change back.
+"""
+
+
+class Refused(Exception):
+    """Something the person asked for cannot be done; the message says why, for them to read."""
+
+
+def folder(config=None):
+    return Path((config or load_config())["library_dir"]).expanduser()
+
+
+def _git(where, *args, check=True):
+    # The library's commits are the plugin's own housekeeping: no signing prompt and no hook of the person's may hold them up.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    options = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    if not subprocess.run(["git", "config", "user.email"], cwd=where, env=env, capture_output=True, text=True).stdout.strip():
+        options += ["-c", "user.name=selfautomate", "-c", "user.email=selfautomate@localhost"]
+    try:
+        return subprocess.run(["git", *options, *args], cwd=where, env=env, capture_output=True, text=True, check=check, timeout=30).stdout
+    except FileNotFoundError:
+        raise Refused("git is needed to keep the library, and was not found.") from None
+    except subprocess.CalledProcessError as e:
+        raise Refused(f"git {args[0]} failed in the library: {(e.stderr or e.stdout).strip()[:300]}") from None
+
+
+def ensure(where):
+    """Creates the library the first time."""
+    if (where / ".git").exists() and (where / ".claude-plugin" / "plugin.json").exists():
+        return
+    if where.exists() and any(where.iterdir()) and not (where / ".claude-plugin" / "plugin.json").exists():
+        raise Refused(f"{where} exists and is not a selfautomate library. Choose another folder in the settings.")
+    (where / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    about = "Commands made from your own repeated requests, kept by selfautomate."
+    _write(where / ".claude-plugin" / "plugin.json", json.dumps({"name": PLUGIN, "description": about}, indent=2) + "\n")
+    _write(where / ".claude-plugin" / "marketplace.json", json.dumps(
+        {"name": PLUGIN, "owner": {"name": "you"}, "description": about, "plugins": [{"name": PLUGIN, "source": "./", "description": about}]}, indent=2) + "\n")
+    _write(where / "README.md", _README)
+    if not (where / ".git").exists():
+        _git(where, "init", "-q")
+    _git(where, "add", "-A")
+    _git(where, "commit", "-q", "-m", "Start the library")
+
+
+def _write(path, text):
+    """Whole or not at all, so that nobody reads half a skill."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def invocation(command, args=()):
+    """The line that runs a command: `/selfautomate-library:update-changelog 2.4.1`."""
+    name = command["name"] if command["scope"] == PROJECT else f"{PLUGIN}:{command['name']}"
+    return " ".join(["/" + name, *(_quoted(a) for a in args)])
+
+
+def _quoted(arg):
+    """One argument, as the shell-style quoting of a skill's arguments reads it back. A command is one line."""
+    arg = " ".join(str(arg).split())
+    return arg if re.fullmatch(r"[\w./:@#%+=,~^-]+", arg) else "'" + arg.replace("'", "'\"'\"'") + "'"
+
+
+def accept(store, cluster_id, scope=USER, repo="", name=None, config=None):
+    """Puts a cluster's draft into the library, or into the repository for the person to review and commit."""
+    draft = drafts.stored(store, cluster_id)
+    if not draft:
+        draft = drafts.make(store, cluster_id, config, use_model=False)[0]
+    if not draft:
+        raise Refused(f"There is no draft {cluster_id}.")
+    name = name or draft["name"]
+    if not NAME.fullmatch(name):
+        raise Refused(f"“{name}” cannot be a command's name: use a to z, digits and hyphens, at most 64.")
+    if scope == PROJECT:
+        if not repo or not (Path(repo) / ".git").exists():
+            raise Refused("A project command needs a git repository.")
+        if name in _TAKEN:
+            raise Refused(f"/{name} is already a command of Claude Code. Choose another name.")
+        skill = Path(repo) / ".claude" / "skills" / name / "SKILL.md"
+    elif scope == USER:
+        repo, where = "", folder(config)
+        ensure(where)
+        skill = where / "skills" / name / "SKILL.md"
+    else:
+        raise Refused(f"There is no scope “{scope}”: user or project.")
+    with store.write():
+        if store.one("SELECT 1 FROM commands WHERE cluster_id=? AND status=?", cluster_id, ACTIVE):
+            raise Refused("This draft was accepted already.")
+        if skill.parent.exists() or store.one("SELECT 1 FROM commands WHERE name=? AND scope=? AND repo=? AND status=?", name, scope, repo, ACTIVE):
+            raise Refused(f"There is a command named {name} already. Choose another name.")
+        _write(skill, draft["text"])
+        try:
+            if scope == USER:
+                _git(where, "add", "--", str(skill.relative_to(where)))
+                _git(where, "commit", "-q", "-m", f"Add {name}\n\nFrom {draft['evidence']['support']} runs in {draft['evidence']['sessions']} sessions.",
+                     "--", str(skill.relative_to(where)))
+        except Refused:
+            shutil.rmtree(skill.parent, ignore_errors=True)
+            _git(where, "reset", "-q", check=False)
+            raise
+        record = {**{k: draft[k] for k in ("title", "summary", "template", "risk_by", "rules", "once", "tools", "evidence", "samples", "source")},
+                  "digest": _digest(draft["text"]), "accepted": time.time()}
+        store.run("DELETE FROM commands WHERE name=? AND scope=? AND repo=? AND status=?", name, scope, repo, REMOVED)
+        row = store.run(
+            "INSERT INTO commands(name, scope, repo, cluster_id, path, risk, level, opted_in, version, status, sidecar_json) VALUES(?,?,?,?,?,?,?,0,1,?,?)",
+            name, scope, repo, cluster_id, str(skill), draft["risk"], L1, ACTIVE, json.dumps(record))
+        store.run("UPDATE clusters SET status='accepted' WHERE id=?", cluster_id)
+        store.run("DELETE FROM drafts WHERE cluster_id=?", cluster_id)
+    command = get(store, row.lastrowid)
+    if scope == PROJECT:
+        # Many people ignore `.claude/` everywhere, and would look for the new file in `git status` in vain.
+        command["ignored_by_git"] = bool(_git(Path(repo), "check-ignore", "--", str(skill), check=False).strip())
+    return command
+
+
+def get(store, command_id):
+    row = store.one("SELECT * FROM commands WHERE id=?", command_id)
+    if not row:
+        raise Refused(f"There is no command {command_id}.")
+    return _unpack(row)
+
+
+def _unpack(row):
+    return {**{k: row[k] for k in row.keys() if k != "sidecar_json"}, **json.loads(row["sidecar_json"])}
+
+
+def active(store):
+    return [_unpack(r) for r in store.all("SELECT * FROM commands WHERE status=? ORDER BY name, id", ACTIVE)]
+
+
+def set_record(store, command_id, **changes):
+    """Changes fields of a command's sidecar record."""
+    with store.write():
+        record = json.loads(store.one("SELECT sidecar_json FROM commands WHERE id=?", command_id)["sidecar_json"])
+        record.update(changes)
+        store.run("UPDATE commands SET sidecar_json=? WHERE id=?", json.dumps(record), command_id)
+
+
+def sync(store, config=None):
+    """Picks up what the person changed by hand. Returns the names of the commands that changed, and of those now gone.
+
+    The evidence, and so the risk class, described the text as it was. An edited command may do anything, so it loses
+    its opt-in to auto mode and goes back to prefill at most, until the person arms it again.
+    """
+    changed, gone, where = [], [], folder(config)
+    for command in active(store):
+        path = Path(command["path"])
+        try:
+            digest = _digest(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            digest = None
+        if digest == command["digest"]:
+            continue
+        with store.write():
+            if digest is None:
+                store.run("UPDATE commands SET status=?, opted_in=0 WHERE id=?", REMOVED, command["id"])
+                gone.append(command["name"])
+            else:
+                store.run("UPDATE commands SET version=version+1, opted_in=0, level=MIN(level, ?) WHERE id=?", L2, command["id"])
+                set_record(store, command["id"], digest=digest, edited=time.time())
+                changed.append(command["name"])
+            if command["scope"] == USER and (where / ".git").exists():
+                verb = "Remove" if digest is None else "Edit"
+                relative = os.path.relpath(path.parent, where)
+                _git(where, "add", "-A", "--", relative, check=False)
+                if _git(where, "diff", "--cached", "--name-only", "--", relative, check=False).strip():
+                    _git(where, "commit", "-q", "-m", f"{verb} {command['name']}", "--", relative)
+    return changed, gone
+
+
+def remove(store, command_id, config=None):
+    """Takes a command out of the library. Its text stays in the library's history."""
+    command, where = get(store, command_id), folder(config)
+    if command["status"] != ACTIVE:
+        raise Refused(f"{command['name']} is not in the library.")
+    sync(store, config)
+    skill = Path(command["path"])
+    if command["scope"] == PROJECT and skill.exists():
+        # There the text may not be in any history: that is for the person to delete.
+        raise Refused(f"Delete {skill.parent} yourself: it belongs to the repository.")
+    with store.write():
+        if skill.exists():
+            relative = os.path.relpath(skill.parent, where)
+            _git(where, "rm", "-rq", "--", relative)
+            _git(where, "commit", "-q", "-m", f"Remove {command['name']}", "--", relative)
+        store.run("UPDATE commands SET status=?, opted_in=0 WHERE id=?", REMOVED, command_id)
+    return command
+
+
+def register(config=None, run=subprocess.run):
+    """Installs the library as a plugin of Claude Code, once, through its own command line."""
+    where = folder(config)
+    ensure(where)
+    for step in (["marketplace", "add", str(where)], ["install", f"{PLUGIN}@{PLUGIN}"]):
+        try:
+            done = run(["claude", "plugin", *step], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Refused(f"Claude Code's command line could not be run: {type(e).__name__}.") from None
+        if done.returncode and "already" not in (done.stdout + done.stderr).lower():
+            raise Refused(f"claude plugin {' '.join(step)} failed: {(done.stderr or done.stdout).strip()[:300]}")
+    return where
+
+
+def add_arguments(sub):
+    p = sub.add_parser("accept", help="put a draft into the library")
+    p.add_argument("cluster", type=int)
+    p.add_argument("--name")
+    p.add_argument("--scope", choices=(USER, PROJECT), default=USER)
+    p.add_argument("--repo", default="", help="the repository, for --scope project")
+    p.set_defaults(run=_run(lambda store, a: accept(store, a.cluster, a.scope, a.repo, a.name)))
+    p = sub.add_parser("dismiss", help="stop offering a cluster")
+    p.add_argument("cluster", type=int)
+    p.set_defaults(run=_run(lambda store, a: dismiss(store, a.cluster)))
+    p = sub.add_parser("remove", help="take a command out of the library")
+    p.add_argument("command", type=int)
+    p.set_defaults(run=_run(lambda store, a: remove(store, a.command)))
+    p = sub.add_parser("register", help="install the library as a plugin, once")
+    p.set_defaults(run=_run(_register))
+
+
+def _register(store, _):
+    where = register()
+    store.set_meta("registered", True)
+    return {"library": str(where)}
+
+
+def dismiss(store, cluster_id):
+    with store.write():
+        if not store.run("UPDATE clusters SET status='dismissed' WHERE id=? AND status='candidate'", cluster_id).rowcount:
+            raise Refused(f"There is no draft {cluster_id}.")
+        store.run("DELETE FROM drafts WHERE cluster_id=?", cluster_id)
+    return {"dismissed": cluster_id}
+
+
+def _run(act):
+    def run(args):
+        from core.store import Store
+        with Store() as store:
+            try:
+                print(json.dumps({"ok": True, "result": act(store, args)}, ensure_ascii=False))
+                return 0
+            except Refused as e:
+                print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+                return 1
+    return run

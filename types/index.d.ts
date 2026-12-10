@@ -1,0 +1,56 @@
+/** What `core/snapshot.py` prints. Change `SNAPSHOT` in hooks/core.ts with `VERSION` there. */
+export type Why = { runs: number; sessions: number; days: number; last_seen: number; samples: string[] }
+
+export type Row = {
+  name: string
+  title: string
+  summary: string
+  why: Why
+  params: string[]
+  risk: 'R0' | 'R1' | 'R2'
+  risk_by: string
+  tools: string[]
+  rules: string[]
+  once: string[]
+  files: string[]
+}
+
+export type Draft = Row & { cluster: number; source: 'template' | 'model'; text: string }
+
+export type Command = Row & {
+  id: number
+  scope: 'user' | 'project'
+  repo: string
+  version: number
+  path: string
+  invocation: string
+  /** What a prompt must contain, in lower case, for this command to match it. */
+  cues: string[]
+  level: number
+  cap: number
+  opted_in: boolean
+}
+
+export type Snapshot = {
+  version: number
+  at: number
+  predicted: never[]
+  library: Command[]
+  drafts: Draft[]
+  retired: Command[]
+  armed: number
+  registered: boolean
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    selfautomate: {
+      snapshot: Shaped<Snapshot | null>
+      /** The row of the pane that is unfolded: `draft:<cluster>` or `command:<id>`. */
+      unfolded: string
+      /** What the last action came to, and whether one runs. */
+      note: string
+      isBusy: boolean
+    }
+  }
+}
