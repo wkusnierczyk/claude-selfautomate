@@ -22,3 +22,7 @@ To try it on a throwaway store and library, set `SELFAUTOMATE_HOME` to an empty 
 - [ ] Other prompts start as fast as without the plugin.
 - [ ] With *Run a matching read-only command without asking* on, a read-only command runs and the toast can be read in time.
 - [ ] The same from a phone or a browser through Remote Control.
+
+## 0.4.0
+
+- [ ] After a day's use, `/selfautomate stats` has logged guesses, and nothing on the screen gave one away.
