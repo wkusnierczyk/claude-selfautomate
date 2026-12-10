@@ -24,6 +24,8 @@ export type Command = Row & {
   version: number
   path: string
   invocation: string
+  /** What a prompt must contain, in lower case, for this command to match it. */
+  cues: string[]
   level: number
   cap: number
   opted_in: boolean

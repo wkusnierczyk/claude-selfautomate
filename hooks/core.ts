@@ -52,11 +52,13 @@ export async function core(
   options: PluginOptions,
   args: string[],
   timeoutMs = 30_000,
+  stdin = '',
 ): Promise<{ out: string; error: string }> {
   try {
     const ran = await $.process.run(['python3', '-I', `${$.plugin.root}/core/cli.py`, ...args], {
       env: { SELFAUTOMATE_CONFIG: JSON.stringify(options ?? {}) },
       timeoutMs,
+      stdin,
     })
 
     if (ran.stdout.trim() !== '') {
