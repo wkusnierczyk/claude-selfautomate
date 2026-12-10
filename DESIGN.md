@@ -1,6 +1,6 @@
 # selfautomate. Repeated Requests into Commands, Predicted and Optionally Auto-run
 
-Status: Draft v0.1  
+Status: Draft v0.1, built as releases 0.1.0 to 0.7.0. What was built differently is in [Changes since the draft](#changes-since-the-draft)  
 Date: 2026-12-08  
 Owner: Wacek  
 Companion docs: README.md  
@@ -27,6 +27,7 @@ Working name: selfautomate (Claude Code plugin, invoked as /selfautomate)
 - [Phases](#phases)
 - [Risks](#risks)
 - [Open questions](#open-questions)
+- [Changes since the draft](#changes-since-the-draft)
 - [Sources](#sources)
 
 <sub>**Navigation:** ↑↑ table of contents · ↑ parent section · ← previous at this level · ↓ subsection · next at this level →</sub>
@@ -351,7 +352,7 @@ The biggest risk is not technical: built-in /insights and prompt suggestions are
 - **Cold start.** Prediction needs weeks of logged outcomes per command, so auto mode will be empty at first by design.
 
 ## Open questions
-<sub>[↑↑ TOC](#table-of-contents) · [← Risks](#risks) · [Sources →](#sources)</sub>
+<sub>[↑↑ TOC](#table-of-contents) · [← Risks](#risks) · [Changes since the draft →](#changes-since-the-draft)</sub>
 
 
 1. Default scope for new commands: the user library, or the current repo's `.claude/skills`?
@@ -359,8 +360,46 @@ The biggest risk is not technical: built-in /insights and prompt suggestions are
 3. Sync the library across machines through its git remote, or keep it per machine?
 4. Support other agents (Codex, Cursor) through the core, or stay Claude Code only?
 
+## Changes since the draft
+<sub>[↑↑ TOC](#table-of-contents) · [← Open questions](#open-questions) · [Sources →](#sources)</sub>
+
+
+The sections above are the draft as it was. This is what was built differently, and why.
+
+**Detection**
+
+- *No embedding model, no MinHash.* Wording is compared with a lexical vector of stems, word pairs and letter triples, weighted by rarity. Every pair above the threshold then shares a word, so the full-text index alone finds all candidates. The price: a rephrasing that shares no telling word opens a cluster of its own.
+- *"Trivial" is narrower.* Only looking around (`ls`, `grep`, `git status`) is trivial. The draft's wording would have ruled out the read-only commands that R0 exists for.
+- *One hook, not three.* The mod captures after each turn, and a `SessionEnd` hook covers what is left. The snapshot comes back on the core's output rather than through a file.
+- *The store* is in `~/.claude/selfautomate/`, because the plugin's data directory changes with the way it was installed.
+
+**Commands**
+
+- *`allowed-tools` grants only reading.* Claude Code skips the permission prompt for what a skill lists there, and the first invariant is that every prompt still appears.
+- *The model words, the core decides.* Name, parameters, tools and invocation come from the runs. Text from prompts and from the model is made inert, because a skill's body can run a command as it loads.
+- *The model is asked only when the person asks*, not for every candidate.
+- *Risk classes are an allow-list*, judged per call while the transcript is read. An adversarial review of the first version, a list of what is dangerous, found some fifty harmful command lines classed as harmless. A command's class also follows its later runs, and an edited command counts as R2 until its own runs show otherwise.
+- *A trial run* may look around more than the past runs did. Only writing with something else, doing less, or doing worse counts as a mismatch.
+- *A trial run works in a clone, not a work tree*, and may only read and write files inside it. A work tree shares stashes, branches and tags with its repository, and a rule that allows a program allows it with every argument. What the run is refused still counts in the comparison.
+
+**Interception** uses a dialog, not the band: the prompt is already on its way and has to be held. A request is matched only when the command covers all of it, and every doubt is a no.
+
+**Prediction**
+
+- *Three shared weights, not one model per command*, because no single command is run often enough to learn its own.
+- *Calibrated on past turns*, not on the prediction log, which is empty for weeks. A backtest over the stored turns answers the question of phase 3 without waiting.
+- *The plugin's own runs are left out* of the track record, the statistics and what the model learns. Otherwise a command would prove itself right by running.
+
+**Auto mode**
+
+- *More has to hold than the draft asks:* the turn must be one the person asked for, the command's file the one they accepted, and the engine itself must answer that it would still ask about a command nobody has allowed. All of it is checked again in the moment before the run.
+- *Commands with parameters never run by themselves.* Nothing says what the arguments should be.
+- *A layer 2 prediction suggests*, as the text says, where the policy sketch returned nothing.
+
+**What the draft got wrong about people.** On the first real history, nearly every repeated request ended in a commit, a push or a deploy. That is R2, which never runs by itself. Guesses sure enough to show were rare. The drafts, the offer as you type and the trust layer around them carry the plugin, and auto mode will stay empty for many.
+
 ## Sources
-<sub>[↑↑ TOC](#table-of-contents) · [← Open questions](#open-questions)</sub>
+<sub>[↑↑ TOC](#table-of-contents) · [← Changes since the draft](#changes-since-the-draft)</sub>
 
 
 - [skill-spotter (ykisana)](https://github.com/ykisana/skill-spotter), [skill-spotter (iliailmer)](https://github.com/iliailmer/skill-spotter), [skill-fog](https://github.com/pabang0620/skill-fog): read in full

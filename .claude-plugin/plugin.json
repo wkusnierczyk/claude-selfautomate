@@ -1,0 +1,106 @@
+{
+  "name": "selfautomate",
+  "version": "0.7.1",
+  "description": "Turns requests you keep repeating into commands, predicts when you need one, and runs only the ones you armed.",
+  "author": {
+    "name": "Waclaw Kusnierczyk"
+  },
+  "repository": "https://github.com/wkusnierczyk/claude-selfautomate",
+  "keywords": [
+    "skills",
+    "automation",
+    "prediction",
+    "workflow"
+  ],
+  "userConfig": {
+    "keep_days": {
+      "type": "number",
+      "title": "Days to keep prompts",
+      "description": "Prompts and action names older than this are deleted from the local store. Summaries and statistics stay.",
+      "default": 90,
+      "min": 7,
+      "max": 365
+    },
+    "ignore_repos": {
+      "type": "string",
+      "title": "Folders to ignore",
+      "description": "Comma-separated folders of which nothing is kept, for example ~/work/client, ~/private.",
+      "default": ""
+    },
+    "draft_model": {
+      "type": "string",
+      "title": "Model for drafts",
+      "description": "The model that words a draft when you ask for one: an alias such as haiku or sonnet, or a full model name.",
+      "default": "haiku"
+    },
+    "library_dir": {
+      "type": "string",
+      "title": "Library folder",
+      "description": "Where the commands you accept are kept: a git repository of its own.",
+      "default": "~/.claude/selfautomate-library"
+    },
+    "replace_unasked": {
+      "type": "boolean",
+      "title": "Run a matching read-only command without asking",
+      "description": "When a request you type matches one of your commands closely, and the command only reads, run it in the request's place and say so. Every other match is offered first.",
+      "default": false
+    },
+    "show_at": {
+      "type": "number",
+      "title": "Least probability of a prediction",
+      "description": "A prediction below this probability is not shown, and does not count towards a command's track record.",
+      "default": 0.5,
+      "min": 0.2,
+      "max": 0.99
+    },
+    "predictions": {
+      "type": "string",
+      "title": "Predictions",
+      "description": "shadow: guesses are logged and shown nowhere. show: a likely one is offered above the prompt. See /selfautomate stats before you choose.",
+      "options": [
+        "shadow",
+        "show"
+      ],
+      "default": "shadow"
+    },
+    "tie_breaker": {
+      "type": "boolean",
+      "title": "Let the model break a tie",
+      "description": "When two commands are about equally likely, ask the session's model which. It reads the conversation again from the cache, on at most one prediction in ten, and its choice is only ever suggested. Needs Predictions set to show.",
+      "default": false
+    },
+    "min_predictions": {
+      "type": "number",
+      "title": "Auto mode: predictions needed",
+      "description": "How many predictions of a command must have come out, in the same repository, before you can let it run by itself there.",
+      "default": 10,
+      "min": 5,
+      "max": 200
+    },
+    "min_precision": {
+      "type": "number",
+      "title": "Auto mode: precision needed",
+      "description": "The share of those predictions that must have been right.",
+      "default": 0.9,
+      "min": 0.7,
+      "max": 1
+    },
+    "countdown_seconds": {
+      "type": "number",
+      "title": "Auto mode: countdown",
+      "description": "Seconds before an armed command at level countdown runs. Typing anything cancels it.",
+      "default": 8,
+      "min": 3,
+      "max": 60
+    },
+    "library_cap": {
+      "type": "number",
+      "title": "Commands to keep at most",
+      "description": "Over this number the panel proposes the commands that save you least for retiring. Many commands with like descriptions make Claude pick the wrong one.",
+      "default": 25,
+      "min": 5,
+      "max": 200
+    }
+  },
+  "types": "./types/index.d.ts"
+}
