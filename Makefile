@@ -11,6 +11,7 @@ test:
 
 validate:
 	$(CLAUDE) plugin validate --strict .
+	$(CLAUDE) plugin validate --strict .claude-plugin/plugin.json
 
 # The mod's own tests, once there is a mod.
 mod-test:

@@ -39,5 +39,6 @@
       "description": "Where the commands you accept are kept: a git repository of its own.",
       "default": "~/.claude/selfautomate-library"
     }
-  }
+  },
+  "types": "./types/index.d.ts"
 }
