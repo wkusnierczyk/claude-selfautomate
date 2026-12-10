@@ -428,6 +428,17 @@ class ClassifyTest(unittest.TestCase):
             self.assertIn(self.bash(text), (R0, R1, R2))
         self.assertEqual(classify("Edit", {"file_path": "a\0b"}, self.root, self.root)[0][1], R2)
 
+    def test_what_the_shell_would_run_is_what_is_judged(self):
+        """Forms that once hid an option, a function or a program from the lists."""
+        for command in ['find . "\\\n-delete"', 'awk "BEGIN{sys\\\ntem(1)}" a.py', 'sed "s|A\\|B|;s|e;1e id #|x|" a.py', 'sort a.py "\\\n-o" b.py',
+                        "'a=src/run.sh'", "a'='src/run.sh", "timeout 5 a=src/run.sh", "nohup a=src/run.sh", "nice a=src/run.sh", "command a=src/run.sh",
+                        "nice -n 5 a=src/run.sh", "timeout 5 nohup a=src/run.sh"]:
+            with self.subTest(command):
+                self.assertEqual(self.bash(command), R2)
+        for command in ['grep "a\\.b" a.py', 'TZ="UTC" date', "a='x y'; ls", 'find . -name "*.py"', 'grep "\\$x" a.py']:
+            with self.subTest(command):
+                self.assertEqual(self.bash(command), R0)
+
     def test_tools(self):
         for tool, args, expected in [
                 ("Read", {"file_path": "/etc/passwd"}, R0), ("WebSearch", {}, R0),

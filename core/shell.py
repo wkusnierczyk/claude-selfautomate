@@ -44,10 +44,11 @@ class _Parser:
             raise _Unparsed("a list inside a heredoc's line")  # whose text comes first is not the same in every shell
         argv, quoted, writes, dynamic = [], [], [], KNOWN
         word, is_quoted, target, after_group = None, False, None, False
+        early, name_quoted = [], False   # for each word, whether a quote came before any `=` in it
         opened = []          # the constructs this list is inside: "if", "loop", "for"
 
         def end_word():
-            nonlocal word, is_quoted, target
+            nonlocal word, is_quoted, target, name_quoted
             if word is None:
                 if target is not None:
                     raise _Unparsed("a redirection without a target")
@@ -61,15 +62,23 @@ class _Parser:
                     raise _Unparsed("words after a group")
                 argv.append(word)
                 quoted.append(is_quoted)
-            word, is_quoted, target = None, False, None
+                early.append(name_quoted)
+            word, is_quoted, target, name_quoted = None, False, None, False
 
         def end_command():
             nonlocal argv, quoted, writes, dynamic, after_group
             end_word()
             rest = self.keywords(argv, quoted, opened)
+            # `'a=b'` and `a'='b` look like assignments once the quotes are gone, and the shell runs them as programs.
+            for n in range(len(argv) - len(rest), len(argv)) if rest else ():
+                if not _ASSIGNMENT.match(argv[n]):
+                    break
+                if early[n]:
+                    raise _Unparsed("a quoted word that looks like an assignment")
             if rest or writes:
                 self.found.append(Simple(rest, writes, nested, dynamic))
             argv, quoted, writes, dynamic, after_group = [], [], [], KNOWN, False
+            del early[:]
 
         while True:
             c = self.peek()
@@ -79,20 +88,24 @@ class _Parser:
                 end_command()
                 break
             if c == "\\":
+                name_quoted = name_quoted or "=" not in (word or "")
                 if self.peek(2) != "\\\n":
                     if len(self.peek(2)) < 2:
                         raise _Unparsed("a backslash at the end")
                     word, is_quoted = (word or "") + self.text[self.at + 1], True
                 self.at += 2
             elif c == "'":
+                name_quoted = name_quoted or "=" not in (word or "")
                 end = self.text.find("'", self.at + 1)
                 if end < 0:
                     raise _Unparsed("no closing quote")
                 word, is_quoted, self.at = (word or "") + self.text[self.at + 1:end], True, end + 1
             elif c == '"':
+                name_quoted = name_quoted or "=" not in (word or "")
                 text, known = self.double_quoted(depth)
                 word, is_quoted, dynamic = (word or "") + text, True, max(dynamic, known)
             elif c == "$":
+                name_quoted = name_quoted or "=" not in (word or "")
                 text, known = self.dollar(depth, False)
                 word, dynamic = (word or "") + text, max(dynamic, known)
             elif c == "#" and word is None:
@@ -132,8 +145,8 @@ class _Parser:
                 if word is not None:
                     end_word()
                 self.at += 1
-            elif c == "=" and word is None and not re.match(r"={1,2}(\s|$)", self.text[self.at:self.at + 3]):
-                raise _Unparsed("=command")  # zsh puts the program's path there
+            elif c == "=" and not word and not re.match(r"={1,2}(\s|$)", self.text[self.at:self.at + 3]):
+                raise _Unparsed("=command")  # zsh puts the program's path there, also after an empty pair of quotes
             elif c == "`" or ord(c) < 32 or ord(c) == 127:
                 raise _Unparsed("a backquote or a control character")
             else:
@@ -237,7 +250,9 @@ class _Parser:
                 self.at += 1
                 return out, known
             if c == "\\":
-                out, self.at = out + self.text[self.at + 1:self.at + 2], self.at + 2
+                # In double quotes a backslash goes only before these four, and with a newline; elsewhere it stays.
+                after = self.text[self.at + 1:self.at + 2]
+                out, self.at = out + ("" if after == "\n" else after if after in '$`"\\' else "\\" + after), self.at + 2
             elif c == "$":
                 text, how = self.dollar(depth, True)
                 out, known = out + text, max(known, how)
