@@ -42,7 +42,7 @@ def commands(store, status):
             "params": [p["name"] for p in (c["template"] or {}).get("params", [])], "risk": c["risk"], "risk_by": c["risk_by"],
             "cues": match.cues(c["template"]) if c["template"] else [],
             "tools": c["tools"], "rules": c["rules"], "once": c["once"], "files": c["evidence"]["files"],
-            "level": min(c["level"], policy.cap(c["risk"])), "cap": policy.cap(c["risk"]), "opted_in": bool(c["opted_in"])})
+            "level": min(c["level"], policy.cap(c["risk"])), "snoozed_until": c.get("snoozed_until", 0), "cap": policy.cap(c["risk"]), "settable": min(policy.cap(c["risk"]), policy.HIGHEST), "opted_in": bool(c["opted_in"])})
     return out
 
 
@@ -50,7 +50,7 @@ def snapshot(store, predicted=()):
     found, active = drafts(store), commands(store, library.ACTIVE)
     armed = sum(1 for c in active if c["level"] >= 3 and c["opted_in"])
     return {"version": VERSION, "at": time.time(), "predicted": list(predicted), "library": active, "drafts": found,
-            "retired": commands(store, "retired"), "armed": armed, "registered": bool(store.get_meta("registered"))}
+            "retired": commands(store, library.RETIRED), "armed": armed, "registered": bool(store.get_meta("registered"))}
 
 
 def status_line(s):
@@ -88,6 +88,7 @@ def _predict(store, config, session):
         return []
     command = library.get(store, found["command"])
     # The core says what may be done at an idle prompt; whether the prompt is idle, the mod knows when it acts.
+    command["level"] = library.level_now(command)
     action = policy.decide(found, command, policy.State(idle=True), config["show_at"])
     if action == policy.NONE:
         return []

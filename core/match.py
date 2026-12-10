@@ -39,7 +39,7 @@ def find(store, prompt, repo="", config=None):
     asks = prompt.rstrip().endswith("?")
     best = None
     for command in library.active(store):
-        if not command["template"] or command["level"] < 1 or command["scope"] == library.PROJECT and command["repo"] != repo:
+        if not command["template"] or library.level_now(command) < 1 or command["scope"] == library.PROJECT and command["repo"] != repo:
             continue
         template = slots.Template.from_dict(command["template"])
         read = template.read(prompt)

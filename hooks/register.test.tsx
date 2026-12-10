@@ -8,7 +8,7 @@ const ROW = {
 const DRAFT = { ...ROW, cluster: 7, source: 'template', text: '---\ndescription: "x"\n---\n' }
 const COMMAND = {
   ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
-  invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, opted_in: false, cues: ['list', 'pull'],
+  invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, settable: 2, snoozed_until: 0, opted_in: false, cues: ['list', 'pull'],
 }
 const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true }
 const FULL = { ...EMPTY, drafts: [DRAFT], library: [COMMAND], retired: [{ ...COMMAND, id: 4, name: 'old-one' }] }
@@ -445,4 +445,33 @@ test('a guess that comes after the next turn began is dropped', async ($, on) =>
   expect(asked.core.length).toBe(1)
   expect(asked.filled).toEqual([])
   expect(await band($, on)).not.toContain('/list-pulls')
+})
+
+test('each action of a command asks the core for one thing', async ($, on) => {
+  const asked = engine(on)
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
+  for (const [key, args] of [
+    ['level0:command:3', ['level', '3', '0']], ['level2:command:3', ['level', '3', '2']], ['snooze:command:3', ['snooze', '3']],
+    ['retire:command:3', ['retire', '3']], ['remove:command:3', ['remove', '3']], ['restore:4', ['restore', '4']], ['drop:4', ['remove', '4']],
+  ] as const) {
+    asked.core.length = 0
+    await $.ui.press({ plugin: 'selfautomate', key })
+    expect(asked.core).toEqual([args, ['snapshot']])
+  }
+  expect(await ui.find({ key: 'level3:command:3' })).toBeUndefined()
+  await $.ui.press({ plugin: 'selfautomate', key: 'edit:command:3' })
+  expect(asked.filled).toEqual(['In the command file /lib/x/SKILL.md, '])
+  expect(asked.sent).toEqual([])
+  await ui.unmount()
+})
+
+test('a snoozed command says until when', async ($, on) => {
+  engine(on, { snapshot: { ...EMPTY, at: 1790000000, library: [{ ...COMMAND, snoozed_until: 1790600000 }] } })
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
+  expect(await texts(ui)).toContain('until 2026-09-28')
+  await ui.unmount()
 })

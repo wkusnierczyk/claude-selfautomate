@@ -28,6 +28,10 @@ export type Command = Row & {
   cues: string[]
   level: number
   cap: number
+  /** The highest level this version can be set to, at most `cap`. */
+  settable: number
+  /** Seconds since the epoch until which it is not offered; 0 when it is. */
+  snoozed_until: number
   opted_in: boolean
 }
 

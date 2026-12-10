@@ -11,6 +11,7 @@ const LEVELS = ['off', 'suggest', 'prefill', 'countdown', 'immediate']
 export async function drawPane($: EngineInterface, e: any, options: PluginOptions) {
   const { Box, Button, Text } = $.ui.resolve(e) as any
   const { snapshot: s, unfolded: open, note: said, isBusy } = await view($)
+  const now = s?.at ?? 0
 
   const field = (name: string, value: string) =>
     value === '' ? null : (
@@ -91,6 +92,7 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
 
   const command = (c: Command) => {
     const key = `command:${c.id}`
+    const id = String(c.id)
 
     return (
       <Box flexDirection="column" key={key}>
@@ -102,15 +104,40 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
           <Box flexDirection="column" paddingLeft={2}>
             {details(c)}
             {field('Auto mode', `${LEVELS[c.level]}; at most ${LEVELS[c.cap]} for ${c.risk}`)}
+            {c.snoozed_until > now && field('Snoozed', `until ${day(c.snoozed_until)}`)}
             {field('File', c.path)}
             {!isBusy && (
               <Box columnGap={1} flexWrap="wrap">
                 <Button key={`run:${key}`} label="Run" variant="primary" onPress={() => run($, c)} />
+                <Button key={`edit:${key}`} label="Edit" onPress={() => edit($, c)} />
+                <Button
+                  key={`snooze:${key}`}
+                  label="Snooze a week"
+                  onPress={() => act($, options, ['snooze', id], () => `${c.name} will not be offered for a week. It still runs by name.`)}
+                />
+                <Button
+                  key={`retire:${key}`}
+                  label="Retire"
+                  onPress={() => act($, options, ['retire', id], () => `${c.name} is retired. Restore it from below.`)}
+                />
                 <Button
                   key={`remove:${key}`}
                   label="Remove"
-                  onPress={() => act($, options, ['remove', String(c.id)], () => `${c.name} is removed. Its text stays in the library's history.`)}
+                  onPress={() => act($, options, ['remove', id], () => removed(c))}
                 />
+              </Box>
+            )}
+            {!isBusy && (
+              <Box columnGap={1} flexWrap="wrap">
+                <Text dimColor>When predicted:</Text>
+                {LEVELS.slice(0, c.settable + 1).map((name, level) => (
+                  <Button
+                    key={`level${level}:${key}`}
+                    label={name}
+                    variant={level === c.level ? 'primary' : 'secondary'}
+                    onPress={() => act($, options, ['level', id, String(level)], () => `${c.name}: ${name}.`)}
+                  />
+                ))}
               </Box>
             )}
           </Box>
@@ -118,6 +145,20 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
       </Box>
     )
   }
+
+  const retired = (c: Command) => (
+    <Box key={`retired:${c.id}`} columnGap={1} flexWrap="wrap">
+      <Text dimColor>{c.name}</Text>
+      {!isBusy && (
+        <Button
+          key={`restore:${c.id}`}
+          label="Restore"
+          onPress={() => act($, options, ['restore', String(c.id)], () => `${c.name} is back. Run /reload-plugins to load it.`)}
+        />
+      )}
+      {!isBusy && <Button key={`drop:${c.id}`} label="Remove" onPress={() => act($, options, ['remove', String(c.id)], () => removed(c))} />}
+    </Box>
+  )
 
   const group = (title: string, rows: unknown[]) =>
     rows.length === 0 ? null : (
@@ -159,7 +200,7 @@ export async function drawPane($: EngineInterface, e: any, options: PluginOption
       )))}
       {group('Library', (s?.library ?? []).map(command))}
       {group('Drafts', (s?.drafts ?? []).map(draft))}
-      {group('Retired', (s?.retired ?? []).map(c => <Text dimColor>{c.name}</Text>))}
+      {group('Retired', (s?.retired ?? []).map(retired))}
     </Box>
   )
 }
@@ -203,6 +244,20 @@ export async function backfill($: EngineInterface, options: PluginOptions): Prom
   await refresh($, options)
 
   return said
+}
+
+function removed(c: Command): string {
+  return `${c.name} is removed. Its text stays in the library's history.`
+}
+
+/** Starts a request to Claude to change the command's file: the person says what, and reads the result as any edit. */
+async function edit($: EngineInterface, c: Command): Promise<void> {
+  const box = await $.prompt.read()
+  const filled = box.text === '' && (await $.prompt.fill({ text: `In the command file ${c.path}, ` })).isFilled
+
+  if (!filled) {
+    $.ui.toast(`Its file is ${c.path}`)
+  }
 }
 
 function day(seconds: number): string {
