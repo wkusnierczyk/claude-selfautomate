@@ -70,13 +70,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Every job passed
         env:
-          EVENT: ${{ github.event_name }}
           CORE: ${{ needs.core.result }}
           PLUGIN: ${{ needs.plugin.result }}
           MACOS: ${{ needs.macos.result }}
-        run: |
-          echo "core $CORE, plugin $PLUGIN, macos $MACOS"
-          [ "$CORE" = success ] && [ "$PLUGIN" = success ]
-          [ "$MACOS" = success ] || { [ "$EVENT" = pull_request ] && [ "$MACOS" = skipped ]; }
+        run: tools/ci-gate.sh "$GITHUB_EVENT_NAME" "$CORE" "$PLUGIN" "$MACOS"
