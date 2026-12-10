@@ -289,3 +289,21 @@ test('a command that is not loaded gives the typed text back', async ($, on) => 
   expect(asked.filled).toEqual(['list my open pulls'])
   expect(asked.toasts[0]).toContain('/reload-plugins')
 })
+
+for (const [name, replace, match, isAsked] of [
+  ['runs without a question where that is on', true, { unasked: true }, false],
+  ['asks where the setting is off, whatever the core says', false, { unasked: true }, true],
+  ['asks for a command that writes, whatever the core says', true, { unasked: true, risk: 'R1' }, true],
+  ['asks where the core does not say so', true, { unasked: false }, true],
+] as const) {
+  test(`a matching request ${name}`, { options: { replace_unasked: replace } } as any, async ($: any, on: any) => {
+    const clock = mock.clock(on)
+    const asked = engine(on, { match: { ...MATCH, ...match }, choose: 'Send as typed' })
+    await open($)
+    await submit($, clock, typed('list my open pulls'))
+    expect(asked.asks.length).toBe(isAsked ? 1 : 0)
+    expect(asked.ran.length).toBe(isAsked ? 0 : 1)
+    expect(asked.toasts.length).toBe(isAsked ? 0 : 1)
+    expect(asked.sent.length).toBe(isAsked ? 1 : 0)
+  })
+}

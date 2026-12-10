@@ -38,6 +38,12 @@
       "title": "Library folder",
       "description": "Where the commands you accept are kept: a git repository of its own.",
       "default": "~/.claude/selfautomate-library"
+    },
+    "replace_unasked": {
+      "type": "boolean",
+      "title": "Run a matching read-only command without asking",
+      "description": "When a request you type matches one of your commands closely, and the command only reads, run it in the request's place and say so. Every other match is offered first.",
+      "default": false
     }
   },
   "types": "./types/index.d.ts"

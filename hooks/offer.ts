@@ -7,7 +7,7 @@ const SEND = 'Send as typed'
 /** How long a prompt may wait for the core before it goes through as typed. */
 const PATIENCE_MS = 600
 
-export type Match = { id: number; name: string; invocation: string; args: string[]; score: number; risk: string }
+export type Match = { id: number; name: string; invocation: string; args: string[]; score: number; risk: string; unasked: boolean }
 
 /** Whether a submitted prompt is the person's own request at an idle prompt: nothing else is ever held. */
 export function isRequest(e: PromptSubmitInput): boolean {
@@ -44,6 +44,11 @@ export async function find($: EngineInterface, options: PluginOptions, text: str
   } catch {
     return null
   }
+}
+
+/** Whether the person asked for such a match to run without a question. The core and the mod must both say so. */
+export function isUnasked(options: PluginOptions, found: Match): boolean {
+  return options['replace_unasked'] === true && found.unasked === true && found.risk === 'R0'
 }
 
 /** Asks whether to run the command in the prompt's place. Anything but a clear yes sends the prompt as typed. */

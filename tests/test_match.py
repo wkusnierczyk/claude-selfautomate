@@ -65,6 +65,25 @@ class MatchTest(unittest.TestCase):
         self.store.run("UPDATE commands SET level=0 WHERE id=?", self.deploy["id"])
         self.assertIsNone(self.find("deploy"))
 
+    def test_unasked_is_off_by_default_and_for_reading_only(self):
+        pulls = self.command(["list my open pulls", "list my open pulls please", "list my open pulls"], trace=("gh pr list",), risk="R0")
+        on = {**self.config, "replace_unasked": True}
+
+        def unasked(prompt, config):
+            return match.find(self.store, prompt, "/r", config)["unasked"]
+
+        self.assertFalse(unasked("list my open pulls", self.config))
+        self.assertTrue(unasked("list my open pulls", on))
+        self.assertFalse(unasked("pulls that are open: list my", on), "covered, but not close")
+        self.assertFalse(unasked("update the changelog for 3.1.0", on), "R1")
+        self.assertFalse(unasked("deploy", on), "R2")
+        for value in (1, "true", None):
+            self.assertFalse(unasked("list my open pulls", {**on, "replace_unasked": value}))
+        with open(pulls["path"], "a", encoding="utf-8") as f:
+            f.write("\nThen push.\n")
+        library.sync(self.store, self.config)
+        self.assertFalse(unasked("list my open pulls", on), "edited since")
+
     def test_a_removed_command_is_not_offered(self):
         library.remove(self.store, self.deploy["id"], self.config)
         self.assertIsNone(self.find("deploy"))
