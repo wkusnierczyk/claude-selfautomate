@@ -20,6 +20,16 @@ DEFAULTS = {
 LIMITS = {"keep_days": (7, 365), "show_at": (0.2, 0.99), "min_predictions": (5, 200), "min_precision": (0.7, 1.0), "countdown_seconds": (3, 60), "library_cap": (5, 200)}
 
 
+def version():
+    """This plugin's version, from its manifest; '?' when that cannot be read."""
+    try:
+        manifest = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".claude-plugin", "plugin.json")
+        with open(manifest, encoding="utf-8") as f:
+            return str(json.load(f)["version"])
+    except (OSError, ValueError, KeyError):
+        return "?"
+
+
 def load(environ=None):
     """Defaults, then CLAUDE_PLUGIN_OPTION_<KEY> (command hooks), then SELFAUTOMATE_CONFIG, a JSON object (the mod).
 

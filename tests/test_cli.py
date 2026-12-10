@@ -1,10 +1,14 @@
 import contextlib
 import io
 import json
+import os
+import re
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from core import cli
+from core import cli, ingest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,6 +27,50 @@ class CliTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main([]), 2)
         self.assertIn("usage", out.getvalue())
+
+
+class FailureTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name)
+        patch = mock.patch.dict(os.environ, {"SELFAUTOMATE_HOME": d.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_core(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_store_that_cannot_be_read_is_said_and_logged(self):
+        (self.home / "store.sqlite3").write_text("SECRET prompt, and no database " * 200)
+        for verb in (["snapshot"], ["turn", "--transcript", os.devnull], ["status"], ["accept", "1"]):
+            with self.subTest(verb[0]):
+                code, out, err = self.run_core(*verb)
+                self.assertEqual((code, out), (1, ""))
+                self.assertRegex(err.strip().splitlines()[-1], rf"^selfautomate {verb[0]} failed: the store in .* cannot be read \(DatabaseError\)")
+        log = (self.home / "errors.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(log), 4)
+        self.assertRegex(log[0], rf"^\S+ {re.escape(cli.version())} snapshot DatabaseError at store\.py:\d+$")
+        self.assertNotIn("SECRET", "".join(log))
+
+    def test_an_error_says_its_kind_and_never_its_text(self):
+        with mock.patch.object(cli.snapshot, "_status", side_effect=ValueError("SECRET prompt")):
+            code, out, err = self.run_core("status")
+        self.assertEqual((code, out), (1, ""))
+        self.assertRegex(err, r"^selfautomate status failed: ValueError\. errors\.log in ")
+        self.assertNotIn("SECRET", err + (self.home / "errors.log").read_text(encoding="utf-8"))
+
+    def test_the_log_keeps_its_newer_half(self):
+        log = self.home / "errors.log"
+        log.write_text("".join(f"line {n}\n" for n in range(30000)), encoding="utf-8")
+        ingest.log_failure(ValueError("x"), "turn")
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertLess(log.stat().st_size, 110_000)
+        self.assertEqual((lines[0][:5], lines[-2]), ("line ", "line 29999"))
+        self.assertIn(" turn ValueError at ", lines[-1])
 
 
 class LayoutTest(unittest.TestCase):

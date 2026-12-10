@@ -11,6 +11,7 @@ const snapshot = atom({ plugin: 'selfautomate', key: 'snapshot' } as const, null
 const unfolded = atom({ plugin: 'selfautomate', key: 'unfolded' } as const, '')
 const note = atom({ plugin: 'selfautomate', key: 'note' } as const, '')
 const isBusy = atom({ plugin: 'selfautomate', key: 'isBusy' } as const, false)
+const trouble = atom({ plugin: 'selfautomate', key: 'trouble' } as const, '')
 
 // The state library takes an atom only in the file that declares it, so the other files read and write through these.
 export async function view($: EngineInterface) {
@@ -19,6 +20,7 @@ export async function view($: EngineInterface) {
     unfolded: await read($, unfolded),
     note: await read($, note),
     isBusy: await read($, isBusy),
+    trouble: await read($, trouble),
   }
 }
 
@@ -171,10 +173,15 @@ export async function refresh(
   facts: string[] = [],
 ): Promise<Snapshot | null> {
   const repo = ['--repo', await repository($)]
-  const { out } = await core($, options, transcript === '' ? ['snapshot', ...repo, ...(withNotices ? ['--notices'] : [])] : ['turn', '--transcript', transcript, ...repo, ...facts])
+  const { out, error } = await core($, options, transcript === '' ? ['snapshot', ...repo, ...(withNotices ? ['--notices'] : [])] : ['turn', '--transcript', transcript, ...repo, ...facts])
   const found = parse(out)
 
-  if (found !== null) {
+  // A core that fails must not look like a library with nothing in it.
+  await update($, trouble, () => (found !== null ? '' : error !== '' ? error : 'its core answered in a form this panel does not know. Run /reload-plugins.'))
+
+  if (found === null) {
+    $.ui.status('sa: not working')
+  } else {
     await update($, snapshot, () => found)
     $.ui.status(line(found))
 

@@ -126,15 +126,31 @@ test('an uninstalled library offers to install itself', async ($, on) => {
 })
 
 for (const [name, snapshot] of [['missing', ''], ['broken', '{'], ['older', { ...FULL, version: 0 }], ['odd', { version: 1 }]] as const) {
-  test(`a ${name} snapshot draws an empty panel`, async ($, on) => {
-    const asked = engine(on, { snapshot })
+  test(`a ${name} snapshot says that the core is not working, and does not pass for an empty library`, async ($, on) => {
+    const asked = engine(on, { snapshot, stderr: snapshot === '' ? 'Traceback\nselfautomate snapshot failed: the store cannot be read' : '' })
     await open($)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
-    expect(await texts(ui)).toContain('Nothing repeated often enough yet.')
-    expect(asked.status).toEqual([])
+    const all = await texts(ui)
+    expect(all).toContain(snapshot === '' ? 'Selfautomate is not working: selfautomate snapshot failed: the store cannot be read' : 'Selfautomate is not working: its core answered in a form')
+    expect(all).not.toContain('Nothing repeated often enough yet.')
+    expect(asked.status.at(-1)).toBe('sa: not working')
     await ui.unmount()
   })
 }
+
+test('a core that works again takes the trouble down', async ($, on) => {
+  const answers: Record<string, any> = { snapshot: '', stderr: 'selfautomate snapshot failed: the store is in use by another session. Try again.' }
+  const asked = engine(on, answers)
+  await open($)
+  answers.snapshot = EMPTY
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  const all = await texts(ui)
+  expect(all).toContain('Nothing repeated often enough yet.')
+  expect(all).not.toContain('not working')
+  expect(asked.status.at(-1)).toBe(undefined)
+  await ui.unmount()
+})
 
 test('the words of the command', async ($, on) => {
   engine(on, { status: 'sa: 1 draft', backfill: '12 turns added.', stats: 'Logged: nothing yet', replay: 'Gate: go.' })

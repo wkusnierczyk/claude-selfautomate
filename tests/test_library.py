@@ -272,6 +272,13 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=self.dir / "lib", capture_output=True, text=True).stdout, "")
         self.assertEqual(library.retire(self.store, c["id"], self.config)["status"], library.RETIRED)
 
+    def test_git_missing_or_hanging_is_said_in_words(self):
+        cluster = self.cluster()
+        with mock.patch.dict(os.environ, {"PATH": str(self.dir / "nowhere")}), self.assertRaisesRegex(Refused, "git is needed"):
+            self.accept(cluster)
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 30)), self.assertRaisesRegex(Refused, "took longer than half a minute"):
+            self.accept(cluster)
+
     def test_register(self):
         calls = []
 

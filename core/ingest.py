@@ -30,7 +30,7 @@ def ingest(store, path, config=None, since=0.0):
             try:
                 miner.add(turn)
             except (ValueError, OverflowError) as e:  # UnicodeError among them
-                log_failure(e)  # one turn the store cannot take must not hold up the rest
+                log_failure(e, "capture")  # one turn the store cannot take must not hold up the rest
     if turns:
         offset, prev = turns[-1].offset, turns[-1].prev_command
     with store.write():
@@ -56,20 +56,24 @@ def is_off(environ=None):
     return bool((os.environ if environ is None else environ).get("SELFAUTOMATE_DISABLED"))
 
 
-def log_failure(error):
-    """One line in the data folder. The message is left out where it could quote a prompt: only kinds and places."""
+def log_failure(error, verb="-"):
+    """One line in the data folder: when, the version, the verb, the kind of error and where it was raised.
+
+    The error's message is left out, as it could quote a prompt.
+    """
     try:
         folder = data_dir()
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = folder / "errors.log"
         if log.exists() and log.stat().st_size > 200_000:
-            log.unlink()
+            kept = log.read_bytes()[-100_000:]
+            log.write_bytes(kept[kept.find(b"\n") + 1:])  # the newer half, from a line's start
         trace = error.__traceback__
         while trace and trace.tb_next:
             trace = trace.tb_next
         where = f"{os.path.basename(trace.tb_frame.f_code.co_filename)}:{trace.tb_lineno}" if trace else "?"
         with open(log, "a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {type(error).__name__} at {where}\n")
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {settings.version()} {verb} {type(error).__name__} at {where}\n")
     except OSError:
         pass
 
@@ -102,7 +106,7 @@ def _capture(args):
             ingest(store, path, config)
             tidy(store, config)
     except Exception as e:  # noqa: BLE001, a capture must never fail a session
-        log_failure(e)
+        log_failure(e, "capture")
     return 0
 
 
@@ -117,7 +121,7 @@ def _backfill(args):
             try:
                 ingest(store, path, config, since=now - config["keep_days"] * DAY)
             except Exception as e:  # noqa: BLE001, one transcript must not cost the others
-                log_failure(e)
+                log_failure(e, "backfill")
                 unreadable += 1
         tidy(store, config)
         after = store.one("SELECT COUNT(*) FROM turns")[0]

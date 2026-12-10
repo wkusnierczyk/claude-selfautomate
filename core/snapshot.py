@@ -26,7 +26,7 @@ def drafts(store):
         try:
             d = kept or draft.build(found)
         except draft.Live as e:
-            ingest.log_failure(e)
+            ingest.log_failure(e, "draft")
             continue  # one draft that cannot be made must not cost the others
         out.append({
             "cluster": row["id"], "name": d["name"], "title": d["title"], "summary": d["summary"], "source": d["source"],
@@ -139,7 +139,7 @@ def _turn(args):
                     repo = turns[-1].repo
                     predicted, tie = _predict(store, config, turns[-1].session, repo, args.mode, args.by)
             except Exception as e:  # noqa: BLE001, what is already known is still worth showing
-                ingest.log_failure(e)
+                ingest.log_failure(e, "turn")
         return snapshot(store, config, repo, predicted, tie, library.take_notices(store))
     return _print(act)
 
