@@ -12,8 +12,8 @@ Detecting repeats and drafting skills from them already exists in several tools.
 | 0.2.0 | 1. Detection, drafts, pane | Live capture, drafts, the library, the panel | built |
 | 0.3.0 | 2. Interception | Offers the command when you type a request it covers | built |
 | 0.4.0 | 3. Shadow mode | Predicts and logs, shows nothing | built |
-| 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | next |
-| 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | planned |
+| 0.5.0 | 4. Suggest and prefill | The band above the prompt, prefill, the model tie-breaker | built |
+| 0.6.0 | 5. Auto mode | Countdown and immediate runs, with every safety rule | next |
 | 0.7.0 | 6. Upkeep | Replay verification, retiring, merging | planned |
 
 ## Is it worth it for you?
@@ -56,11 +56,23 @@ Type "update the changelog for 2.4.1" when you have such a command, and you are 
 
 A request is offered its command only when the command covers all of it. "Update the changelog and email the team", "don't update the changelog" and "why did you update the changelog" are left alone.
 
-### Predictions, in shadow mode
+### Predictions
 
-After each turn the plugin guesses which of your commands you will need next, from what you did before in this repository and from the state the turn left behind: a commit just made, tests failing, the branch. In this release it only writes the guess down.
+After each turn the plugin guesses which of your commands you will need next, from what you did before in this repository and from the state the turn left behind: a commit just made, tests failing, the branch.
 
-`/selfautomate stats` says how good the guesses are: those logged, and those it would have made after each of your past turns. Look there before turning suggestions on in a later release. If one of your commands rarely comes next, or nothing in particular comes before it, no model will predict it, and the panel and the offer as you type are what the plugin is worth to you.
+At first it only writes the guess down. `/selfautomate stats` says how good the guesses are: those logged, and those it would have made after each of your past turns. If one of your commands rarely comes next, or nothing in particular comes before it, no model will predict it. Then leave predictions off: the panel and the offer as you type are what the plugin is worth to you.
+
+Set *Predictions* to `show` in `/config` to have a likely command offered above the prompt, with its probability and the reason, and *Run*, *Not now* and *Why*. What happens is up to each command's level, which you set in the panel:
+
+| Level | When the command is predicted |
+|:-|:-|
+| off | Nothing. It still runs by name. |
+| suggest | It is shown above the prompt. A new command starts here. |
+| prefill | It is also put into the prompt box, if that is empty. Enter sends it. |
+
+*Let the model break a tie*, off by default, asks the session's model when two commands are about equally likely, on at most one prediction in ten. Its choice is only ever suggested.
+
+In the panel you can also snooze a command for a week, retire one you no longer use, and restore it.
 
 ### The library
 
@@ -78,11 +90,11 @@ The worst action of all runs sets the class. Only R0 commands may be started by 
 
 ### Settings
 
-In `/config`: days to keep prompts, the least probability of a prediction, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
+In `/config`: days to keep prompts, predictions and their least probability, the tie-breaker, folders to ignore, the model for drafts, the library's folder, and *Run a matching read-only command without asking*, which is off. With it on, a close match to a command that only reads runs at once and a toast says so.
 
 ## Privacy
 
-- Everything runs on your machine, except the drafting you ask for. *Let the model word it* sends one cluster's prompts, action names and corrections through your own Claude Code login.
+- Everything runs on your machine, with two exceptions, both through your own Claude Code login. *Let the model word it* sends one cluster's prompts, action names and corrections. The tie-breaker, if you turn it on, sends two commands' names and summaries with the conversation you are in.
 - Of each turn it keeps your prompt, the *names* of the actions that followed (`git commit`, `Edit`, `pytest`), the kinds of files written (`src/**/*.py`), the repository and the branch. Never tool output, file contents or Claude's replies.
 - It is kept in `~/.claude/selfautomate/`, readable by you only, for 90 days. Counts and the commands you accepted stay. Deleting the folder forgets everything. Uninstalling the plugin does not delete it.
 - Secrets are masked before anything is written. Masking knows the shapes of common keys and tokens, and values after words such as `password`. It cannot recognise a secret that looks like an ordinary word.

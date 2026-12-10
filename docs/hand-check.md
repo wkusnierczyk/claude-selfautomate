@@ -26,3 +26,14 @@ To try it on a throwaway store and library, set `SELFAUTOMATE_HOME` to an empty 
 ## 0.4.0
 
 - [ ] After a day's use, `/selfautomate stats` has logged guesses, and nothing on the screen gave one away.
+
+## 0.5.0
+
+With *Predictions* set to `show`, and a habit of two requests that follow each other:
+
+- [ ] The band appears after the first of the two, reads well at a narrow width, and can be reached and pressed from the keyboard.
+- [ ] *Not now* takes it down. Typing something else takes it down.
+- [ ] At level *prefill* the command is in the box, and Enter runs it. With text in the box, the text stays.
+- [ ] A new draft is announced once.
+- [ ] *Snooze*, *Retire* and *Restore* do what they say; after `/reload-plugins` a retired command is gone from the typeahead.
+- [ ] With *Let the model break a tie* on, a tie ends in a suggestion that says so, and `/cost` shows what it cost.
