@@ -1,6 +1,7 @@
 import type { Register } from 'claude-code'
 
 import { core, refresh } from './core'
+import { find, isRequest, isWanted, runInPlaceOf } from './offer'
 import { backfill, drawPane, PANE } from './pane'
 
 const USAGE = 'Usage: /selfautomate [status | backfill | replay]. Without a word it opens the panel.'
@@ -25,6 +26,19 @@ export const register: Register = (on, options) => {
     }
 
     return next(e)
+  })
+
+  // A hook that fails here is skipped, and the prompt goes through as typed.
+  on('prompt.submit', async ($, e, next) => {
+    const found = isRequest(e) ? await find($, options, e.text) : null
+
+    if (found === null || !(await isWanted($, found))) {
+      return next(e)
+    }
+
+    runInPlaceOf($, found.invocation, e.text)
+
+    return { drop: `Running ${found.invocation} instead.` }
   })
 
   on('command.run', { command: 'selfautomate' }, async ($, e) => {

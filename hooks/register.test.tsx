@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const WHY = { runs: 5, sessions: 3, days: 3, last_seen: 1790000000, samples: ['update the changelog for 2.4.1'] }
 const ROW = {
@@ -8,7 +8,7 @@ const ROW = {
 const DRAFT = { ...ROW, cluster: 7, source: 'template', text: '---\ndescription: "x"\n---\n' }
 const COMMAND = {
   ...ROW, id: 3, name: 'list-pulls', params: [], risk: 'R0', risk_by: '', scope: 'user', repo: '', version: 2, path: '/lib/x/SKILL.md',
-  invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, opted_in: false,
+  invocation: '/selfautomate-library:list-pulls', level: 1, cap: 4, opted_in: false, cues: ['list', 'pull'],
 }
 const EMPTY = { version: 1, at: 0, predicted: [], library: [], drafts: [], retired: [], armed: 0, registered: true }
 const FULL = { ...EMPTY, drafts: [DRAFT], library: [COMMAND], retired: [{ ...COMMAND, id: 4, name: 'old-one' }] }
@@ -20,7 +20,7 @@ const PANE = {
 
 /** Stands for the engine and the core: `answers` by the core's verb. Returns what was asked of them. */
 function engine(on: any, answers: Record<string, unknown> = {}) {
-  const asked = { core: [] as string[][], status: [] as unknown[], ran: [] as unknown[], filled: [] as string[], toasts: [] as string[], env: [] as any[] }
+  const asked = { core: [] as string[][], status: [] as unknown[], ran: [] as unknown[], filled: [] as string[], toasts: [] as string[], env: [] as any[], stdin: [] as string[], asks: [] as any[], sent: [] as string[] }
   on('command.register', () => ({ value: { command: 'selfautomate' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '/t/s.jsonl' } }))
@@ -31,11 +31,23 @@ function engine(on: any, answers: Record<string, unknown> = {}) {
   on('ui.toast', (_: any, e: any) => { asked.toasts.push(e.text); return { value: undefined } })
   on('prompt.read', () => ({ value: { text: answers.box ?? '', cursor: 0 } }))
   on('prompt.fill', (_: any, e: any) => { asked.filled.push(e.text); return { isFilled: true } })
-  on('command.run', (_: any, e: any) => { asked.ran.push([e.command, e.args]); return { text: '' } })
+  on('command.run', (_: any, e: any) => {
+    asked.ran.push([e.command, e.args])
+    if (answers.notLoaded) throw new Error('unknown command')
+    return { text: '' }
+  })
+  on('prompt.submit', (_: any, e: any) => { asked.sent.push(e.text); return { text: e.text } })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => {
+    asked.asks.push(e.questions[0])
+    if (answers.choose === undefined) return { deny: 'dismissed' }
+    return { result: { questions: e.questions, answers: { [e.questions[0].question]: answers.choose } } }
+  })
   on('process.run', (_: any, e: any) => {
     const args = e.argv.slice(3)
     asked.core.push(args)
     asked.env.push(e.init?.env)
+    asked.stdin.push(e.init?.stdin ?? '')
+    if (answers[`fail:${args[0]}`]) throw new Error('timed out')
     const verb = args[0] === 'turn' ? 'snapshot' : args[0]
     const given = answers[verb] ?? (verb === 'snapshot' ? FULL : { ok: true, result: {} })
     const stdout = typeof given === 'string' ? given : JSON.stringify(given)
@@ -190,4 +202,90 @@ test('the settings reach the core', { options: { keep_days: 30 } } as any, async
   const asked = engine(on)
   await start($)
   expect(JSON.parse(asked.env[0].SELFAUTOMATE_CONFIG).keep_days).toBe(30)
+})
+
+const MATCH = { id: 3, name: 'list-pulls', invocation: '/selfautomate-library:list-pulls', args: [], score: 0.95, risk: 'R0' }
+const typed = (text: string, more = {}) => ({ text, wait: false, origin: { kind: 'composer' }, ...more }) as any
+
+/** Submits a prompt and lets what it started finish. */
+async function submit($: any, clock: any, e: any) {
+  const answer = await $.prompt.submit(e)
+  await clock.advance(1)
+
+  return answer
+}
+
+test('a matching request is held, and the command runs in its place', async ($, on) => {
+  const clock = mock.clock(on)
+  const asked = engine(on, { match: { ...MATCH, invocation: "/selfautomate-library:p 2.4.1 'a b'" }, choose: 'Run the command' })
+  await open($)
+  const answer = await submit($, clock, typed('List my open pulls'))
+  expect(answer.drop).toContain('instead')
+  expect(asked.asks[0].question).toContain("/selfautomate-library:p 2.4.1 'a b'")
+  expect(JSON.parse(asked.stdin.at(-1)!)).toEqual({ prompt: 'List my open pulls', repo: '/work/app' })
+  expect(asked.ran.at(-1)).toEqual(['selfautomate-library:p', "2.4.1 'a b'"])
+  expect(asked.sent).toEqual([])
+})
+
+for (const [name, choose] of [['Send as typed', 'Send as typed'], ['something else', 'hm, what is that?'], ['nothing', undefined]] as const) {
+  test(`answering ${name} sends the request as typed`, async ($, on) => {
+    const clock = mock.clock(on)
+    const asked = engine(on, { match: MATCH, choose })
+    await open($)
+    asked.ran.length = 0
+    const answer = await submit($, clock, typed('list my open pulls'))
+    expect(answer.text).toBe('list my open pulls')
+    expect(asked.sent).toEqual(['list my open pulls'])
+    expect(asked.ran).toEqual([])
+  })
+}
+
+test('what is not a request at an idle prompt is never held', async ($, on) => {
+  const clock = mock.clock(on)
+  const asked = engine(on, { match: MATCH, choose: 'Run the command' })
+  await open($)
+  for (const e of [
+    typed('list my open pulls', { origin: { kind: 'plugin', name: 'x' } }), typed('list my open pulls', { origin: { kind: 'scheduled-trigger' } }),
+    typed('list my open pulls', { origin: { kind: 'sdk' } }), typed('list my open pulls', { turnId: 't' }),
+    typed('list my open pulls', { command: { name: 'x' } }), typed('list my open pulls', { attachments: [{ id: '1', kind: 'image' }] }),
+    typed('/list pull'), typed('!list pull'), typed(`list pull ${'x'.repeat(500)}`),
+  ]) {
+    await submit($, clock, e)
+  }
+  expect(asked.asks).toEqual([])
+  expect(asked.core.filter(args => args[0] === 'match')).toEqual([])
+})
+
+test('the core is asked only about a prompt that could match', async ($, on) => {
+  const clock = mock.clock(on)
+  const asked = engine(on, { match: null })
+  await open($)
+  for (const text of ['list the files', 'pull the branch', 'explain this']) {
+    await submit($, clock, typed(text))
+  }
+  expect(asked.core.filter(args => args[0] === 'match')).toEqual([])
+  await submit($, clock, typed('list the pull requests that are stale'))
+  expect(asked.core.filter(args => args[0] === 'match').length).toBe(1)
+  expect(asked.asks).toEqual([])
+  expect(asked.sent.length).toBe(4)
+})
+
+for (const answers of [{ 'fail:match': true }, { match: '' }, { match: 'Traceback' }, { match: { invocation: 'rm -rf' } }]) {
+  test(`a core that fails lets the prompt through: ${JSON.stringify(answers)}`, async ($, on) => {
+    const clock = mock.clock(on)
+    const asked = engine(on, { ...answers, choose: 'Run the command' })
+    await open($)
+    await submit($, clock, typed('list my open pulls'))
+    expect(asked.sent).toEqual(['list my open pulls'])
+    expect(asked.asks).toEqual([])
+  })
+}
+
+test('a command that is not loaded gives the typed text back', async ($, on) => {
+  const clock = mock.clock(on)
+  const asked = engine(on, { match: MATCH, choose: 'Run the command', notLoaded: true })
+  await open($)
+  await submit($, clock, typed('list my open pulls'))
+  expect(asked.filled).toEqual(['list my open pulls'])
+  expect(asked.toasts[0]).toContain('/reload-plugins')
 })
