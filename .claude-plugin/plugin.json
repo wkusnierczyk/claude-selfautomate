@@ -32,6 +32,12 @@
       "title": "Model for drafts",
       "description": "The model that words a draft when you ask for one: an alias such as haiku or sonnet, or a full model name.",
       "default": "haiku"
+    },
+    "library_dir": {
+      "type": "string",
+      "title": "Library folder",
+      "description": "Where the commands you accept are kept: a git repository of its own.",
+      "default": "~/.claude/selfautomate-library"
     }
   }
 }
