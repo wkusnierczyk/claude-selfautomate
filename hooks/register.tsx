@@ -1,0 +1,75 @@
+import type { Register } from 'claude-code'
+
+import { core, refresh } from './core'
+import { find, isRequest, isUnasked, isWanted, runInPlaceOf } from './offer'
+import { backfill, drawPane, PANE } from './pane'
+
+const USAGE = 'Usage: /selfautomate [status | stats | backfill | replay]. Without a word it opens the panel.'
+
+export const register: Register = (on, options) => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'selfautomate',
+      description: 'Commands made from your repeated requests: open the panel',
+      argumentHint: '[status | stats | backfill | replay]',
+    })
+    // Not awaited: the first prompt need not wait for it.
+    void refresh($, options)
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      const { transcriptPath } = await $.session.info()
+      void refresh($, options, transcriptPath)
+    }
+
+    return next(e)
+  })
+
+  // A hook that fails here is skipped, and the prompt goes through as typed.
+  on('prompt.submit', async ($, e, next) => {
+    const found = isRequest(e) ? await find($, options, e.text) : null
+
+    if (found === null) {
+      return next(e)
+    }
+
+    if (isUnasked(options, found)) {
+      $.ui.toast(`Ran ${found.invocation} for “${e.text.trim().slice(0, 60)}”`)
+    } else if (!(await isWanted($, found))) {
+      return next(e)
+    }
+
+    runInPlaceOf($, found.invocation, e.text)
+
+    return { drop: `Running ${found.invocation} instead.` }
+  })
+
+  on('command.run', { command: 'selfautomate' }, async ($, e) => {
+    const word = e.args.trim()
+
+    if (word === '') {
+      await refresh($, options)
+      await $.ui.open({ id: PANE, title: 'Selfautomate' })
+
+      return { text: 'The panel is open.' }
+    }
+
+    if (word === 'backfill') {
+      return { text: await backfill($, options), isTextDisplayOnly: true }
+    }
+
+    if (word === 'status' || word === 'replay' || word === 'stats') {
+      // For the person alone: both quote prompts of other sessions, which this conversation has no need of.
+      const { out, error } = await core($, options, [word], 600_000)
+
+      return { text: out.trim() || error, isTextDisplayOnly: true }
+    }
+
+    return { text: USAGE }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, options))
+}
