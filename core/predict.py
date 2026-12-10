@@ -270,15 +270,16 @@ def after_turn(store, session, shown_as="shadow"):
     found = events(store, commands)
     with store.write():
         resolve(store, commands, found)
-        model, last = fit([c["id"] for c in commands], found)
-        if session not in last:
-            return None
-        e, before, began = last[session]
-        here = {c["id"] for c in commands if c["scope"] != library.PROJECT or c["repo"] == e.repo}
-        ranked = [(c, model.calibrated(p), why) for c, p, why in model.rank(e.repo, before, e.symbol, triggers(e.turn, began)) if c in here]
-        if not ranked:
-            return None
-        command, p, why = ranked[0]
+    model, last = fit([c["id"] for c in commands], found)  # the slow part, with the store free for other sessions
+    if session not in last:
+        return None
+    e, before, began = last[session]
+    here = {c["id"] for c in commands if c["scope"] != library.PROJECT or c["repo"] == e.repo}
+    ranked = [(c, model.calibrated(p), why) for c, p, why in model.rank(e.repo, before, e.symbol, triggers(e.turn, began)) if c in here]
+    if not ranked:
+        return None
+    command, p, why = ranked[0]
+    with store.write():
         # A turn read again while it was still going is predicted from again; one already resolved is left as it is.
         store.run("DELETE FROM predictions WHERE turn_id=? AND outcome=''", e.id)
         if store.one("SELECT 1 FROM predictions WHERE turn_id=?", e.id):
