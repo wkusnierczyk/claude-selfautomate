@@ -191,14 +191,17 @@ class Reader:
             return None
         origin = record.get("origin")
         kind = origin.get("kind") if isinstance(origin, dict) else None
-        if kind is not None and kind not in _HUMAN:
+        # A library command that this plugin ran for the person, from the panel, an offer or by itself.
+        is_own = kind == "plugin" and origin.get("name") == "selfautomate" and bool(_COMMAND_MESSAGE.match(text))
+        if kind is not None and kind not in _HUMAN and not is_own:
             return None
         if record.get("promptSource") in ("system", "sdk") or str(record.get("entrypoint", "")).startswith("sdk"):
             return None
         if not text.strip() or _NOT_TYPED.match(text):
             return None
         command = ""
-        if _COMMAND_MESSAGE.match(text):
+        # The interface writes a command's record itself, with no source. The same text typed or pasted is only text.
+        if _COMMAND_MESSAGE.match(text) and record.get("promptSource") is None:
             name = _COMMAND_NAME.search(text)
             if not name:
                 return None

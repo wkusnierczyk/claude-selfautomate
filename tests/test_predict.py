@@ -51,6 +51,10 @@ class SymbolTest(History):
         self.assertEqual(self.symbol(command="selfautomate-library:update-changelog"), self.changelog)
         self.assertEqual(self.symbol("please update the changelog", ["Edit"]), self.changelog)
 
+    def test_a_request_for_which_claude_took_the_command(self):
+        self.assertEqual(self.symbol("could you bring the log of changes up to date", ["Skill:selfautomate-library:update-changelog", "Edit"]), self.changelog)
+        self.assertEqual(self.symbol("and something else entirely", ["Skill:another:update-changelog", "Edit"]), OTHER)
+
     def test_the_rest(self):
         self.assertEqual(self.symbol(command="clear"), OTHER)
         self.assertEqual(self.symbol("something nobody asked before", ["Edit"]), OTHER)

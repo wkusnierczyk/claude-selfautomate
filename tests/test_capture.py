@@ -61,6 +61,24 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual([i["t"] for i in release.trace], ["git tag"])
         self.assertEqual((changelog.prev_command, after.prev_command), ("release", ""))
 
+    def test_a_command_the_plugin_ran_for_the_person(self):
+        t = Transcript()
+        t.command("selfautomate-library:list-files")
+        t.records[-1]["origin"] = {"kind": "plugin", "name": "selfautomate"}
+        t.prompt("Base directory for this skill: /x", isMeta=True, origin={"kind": "plugin", "name": "selfautomate"}, promptSource=None)
+        t.bash("ls -la")
+        t.prompt("count the words")
+        ran, after = self.turns(t)
+        self.assertEqual((ran.kind, ran.command), ("command", "selfautomate-library:list-files"))
+        self.assertEqual(after.prev_command, "selfautomate-library:list-files")
+
+    def test_what_plugins_say_otherwise_is_skipped(self):
+        t = Transcript()
+        t.prompt("deploy the site", origin={"kind": "plugin", "name": "selfautomate"}, promptSource=None)
+        t.command("deploy")
+        t.records[-1]["origin"] = {"kind": "plugin", "name": "another"}
+        self.assertEqual(self.turns(t), [])
+
     def test_corrections(self):
         for text, expected in {
             "no, use the other file": True, "that's wrong": True, "I meant the README": True, "undo that": True,

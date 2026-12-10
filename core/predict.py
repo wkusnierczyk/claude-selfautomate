@@ -30,6 +30,8 @@ def command_of(turn, commands):
             return c["id"]
         if not turn["cmd"] and turn["cluster_id"] is not None and turn["cluster_id"] == c["cluster_id"]:
             return c["id"]
+        if not turn["cmd"] and c["scope"] == library.USER and f'"Skill:{library.PLUGIN}:{c["name"]}"' in turn["trace_sig"]:
+            return c["id"]  # asked for in other words, and Claude took the command
     return NONE
 
 

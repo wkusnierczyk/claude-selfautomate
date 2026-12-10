@@ -224,6 +224,27 @@ for (const answers of [{ 'fail:match': true }, { match: '' }, { match: 'Tracebac
   })
 }
 
+test('the text the engine puts back into the box is taken out once the command runs', async ($, on) => {
+  const answers = { match: MATCH, choose: 'Run the command', box: '' }
+  const asked = engine(on, answers)
+  await open($)
+  answers.box = 'list my open pulls'
+  await submit($, asked.clock, typed('list my open pulls '))
+  expect(asked.ran.length).toBe(1)
+  expect(asked.filled).toEqual([''])
+  answers.box = 'something new'
+  await submit($, asked.clock, typed('list my open pulls'))
+  expect(asked.ran.length).toBe(2)
+  expect(asked.filled).toEqual([''])
+})
+
+test('text already back in the box is not added twice', async ($, on) => {
+  const asked = engine(on, { match: MATCH, choose: 'Run the command', notLoaded: true, box: 'list my open pulls' })
+  await open($)
+  await submit($, asked.clock, typed('list my open pulls'))
+  expect(asked.filled).toEqual([])
+})
+
 test('a command that is not loaded gives the typed text back', async ($, on) => {
   const asked = engine(on, { match: MATCH, choose: 'Run the command', notLoaded: true })
   await open($)
