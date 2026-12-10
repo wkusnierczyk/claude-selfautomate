@@ -286,6 +286,21 @@ test('interrupting a run turns the command down; interrupting anything else does
   expect(of(asked, 'reject').length).toBe(1)
 })
 
+test('a run that is interrupted is turned down, even when its call fails before the turn ends', async ($, on) => {
+  const answers: any = { snapshot: guess('immediate'), confirm: OK }
+  const asked = engine(on, answers)
+  answers.running = async () => {
+    answers.snapshot = EMPTY
+    await $.turn.start({ turnId: 't2', text: '<command-name>/selfautomate-library:list-pulls</command-name>' })
+    throw new Error('interrupted')
+  }
+  await turn($, asked)
+  expect(asked.toasts.join()).not.toContain('not loaded')
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't2', reason: 'aborted' })
+  await asked.clock.advance(1)
+  expect(of(asked, 'reject')).toEqual([['reject', '11', 'interrupted']])
+})
+
 test('a run whose turn never came is forgotten with the next prompt of the person', async ($, on) => {
   const answers: any = { snapshot: guess('immediate'), confirm: OK }
   const asked = engine(on, answers)

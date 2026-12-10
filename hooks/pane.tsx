@@ -1,7 +1,7 @@
 import type { EngineInterface, PluginOptions } from 'claude-code'
 
 import type { Command, Draft, Side, Snapshot, Verified } from '../types'
-import { act, busy, core, fold, refresh, repository, view } from './core'
+import { act, busy, core, fold, refresh, repository, runCommand, view } from './core'
 
 export const PANE = 'selfautomate'
 
@@ -300,9 +300,7 @@ export async function run($: EngineInterface, c: Command): Promise<void> {
     return
   }
 
-  try {
-    await $.command.run({ command: c.invocation.slice(1) })
-  } catch {
+  if (!(await runCommand($, c.invocation.slice(1)))) {
     $.ui.toast(`${c.invocation} is not loaded. Run /reload-plugins first.`)
   }
 }

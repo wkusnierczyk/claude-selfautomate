@@ -238,6 +238,37 @@ test('the text the engine puts back into the box is taken out once the command r
   expect(asked.filled).toEqual([''])
 })
 
+test('an offered command that is interrupted gives nothing back', async ($, on) => {
+  const answers: any = { match: MATCH, choose: 'Run the command' }
+  const asked = engine(on, answers)
+  await open($)
+  answers.running = async () => {
+    await $.turn.start({ turnId: 't2', text: '' } as any)
+    throw new Error('interrupted')
+  }
+  await submit($, asked.clock, typed('list my open pulls'))
+  expect(asked.filled).toEqual([])
+  expect(asked.toasts).toEqual([])
+})
+
+test('a command run from the panel and interrupted is not called unloaded', async ($, on) => {
+  const answers: any = {}
+  const asked = engine(on, answers)
+  await open($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  await $.ui.press({ plugin: 'selfautomate', key: 'fold:command:3' })
+  answers.running = async () => {
+    await $.turn.start({ turnId: 't2', text: '' } as any)
+    throw new Error('interrupted')
+  }
+  await $.ui.press({ plugin: 'selfautomate', key: 'run:command:3' })
+  expect(asked.toasts).toEqual([])
+  answers.running = () => { throw new Error('unknown command') }
+  await $.ui.press({ plugin: 'selfautomate', key: 'run:command:3' })
+  expect(asked.toasts[0]).toContain('is not loaded')
+  await ui.unmount()
+})
+
 test('text already back in the box is not added twice', async ($, on) => {
   const asked = engine(on, { match: MATCH, choose: 'Run the command', notLoaded: true, box: 'list my open pulls' })
   await open($)

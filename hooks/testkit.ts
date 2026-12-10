@@ -42,8 +42,9 @@ export function engine(on: any, answers: Record<string, any> = {}) {
   on('model.fork', (_: any, e: any) => { asked.forks.push(e.prompt); return { value: answers.fork ?? { isAnswered: false, reason: 'nothing-to-fork' } } })
   on('prompt.read', () => ({ value: { text: answers.box ?? '', cursor: 0 } }))
   on('prompt.fill', (_: any, e: any) => { asked.filled.push(e.text); return { isFilled: true } })
-  on('command.run', (_: any, e: any) => {
+  on('command.run', async (_: any, e: any) => {
     asked.ran.push([e.command, e.args])
+    await answers.running?.()
     if (answers.notLoaded) throw new Error('unknown command')
     return { text: '' }
   })
